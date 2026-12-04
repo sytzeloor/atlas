@@ -1,0 +1,159 @@
+import SwiftUI
+
+struct GlobeScreen: View {
+    @Environment(AppModel.self) private var model
+    let bottomInset: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+            LayerPicker()
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+            ZStack {
+                GlobeView(controller: model.globe)
+                GlobeLabels()
+            }
+            .padding(.bottom, bottomInset)
+        }
+        .background(Theme.mist.ignoresSafeArea())
+    }
+
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 1) {
+                if let place = model.selected {
+                    Group {
+                        if place.isCurrentLocation {
+                            Label("My location", systemImage: "location.fill").labelStyle(SmallIconLabel())
+                        } else if let tz = model.forecasts[place.id]?.timeZone ?? place.timeZone {
+                            TimelineView(.everyMinute) { ctx in
+                                Text("\(Self.clock(ctx.date, tz)) local time")
+                            }
+                        } else {
+                            Text(place.region ?? " ")
+                        }
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.inkSoft)
+                    Text(place.name)
+                        .font(.serif(34, .medium))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                } else {
+                    Text("Atlas").font(.serif(34, .medium)).foregroundStyle(Theme.ink)
+                }
+            }
+            Spacer()
+            Button { model.showPlaces = true } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Theme.paper))
+            }
+            .accessibilityLabel("Add a place")
+        }
+    }
+
+    static func clock(_ date: Date, _ tz: TimeZone) -> String {
+        let f = DateFormatter(); f.timeZone = tz; f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+}
+
+struct SmallIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.icon.font(.system(size: 10)); configuration.title }
+    }
+}
+
+struct LayerPicker: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            ForEach(GlobeLayer.allCases) { layer in
+                let on = model.layer == layer
+                Button { model.layer = layer } label: {
+                    Text(layer.title)
+                        .font(.serif(16))
+                        .foregroundStyle(on ? Theme.ink : Theme.faint)
+                        .underline(on, color: Theme.ink)
+                }
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer()
+            if model.layerLoading {
+                ProgressView().controlSize(.mini)
+            } else {
+                Text(model.layerStamp).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+            }
+        }
+    }
+}
+
+/// Place names on the globe, set like the city names on a printed map.
+struct GlobeLabels: View {
+    @Environment(AppModel.self) private var model
+
+    private struct Item: Identifiable { let id: UUID; let place: Place; let point: CGPoint; let offset: CGSize; let selected: Bool; let text: String }
+
+    var body: some View {
+        GeometryReader { geo in
+        ZStack(alignment: .topLeading) {
+            ForEach(layout(width: geo.size.width)) { item in
+                Button { model.select(item.place) } label: {
+                    ZStack {
+                        Circle().fill(Theme.ink).frame(width: item.selected ? 9 : 6, height: item.selected ? 9 : 6)
+                        if item.selected { Circle().stroke(Theme.ink, lineWidth: 1).frame(width: 18, height: 18) }
+                    }
+                    .frame(width: 24, height: 24)
+                    .overlay(alignment: .center) {
+                        Text(item.text)
+                            .font(.serif(item.selected ? 15 : 13, item.selected ? .semibold : .medium))
+                            .foregroundStyle(Theme.ink)
+                            .shadow(color: Theme.paper, radius: 0.5).shadow(color: Theme.paper, radius: 1.5).shadow(color: Theme.paper, radius: 2.5)
+                            .fixedSize()
+                            .offset(item.offset)
+                    }
+                }
+                .buttonStyle(.plain)
+                .position(item.point)
+                .accessibilityLabel(item.text)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Put each label to the right of its dot, or somewhere free if that spot is taken.
+    private func layout(width: CGFloat) -> [Item] {
+        let selected = model.selected?.id
+        let ordered = model.places.sorted { ($0.id == selected ? 0 : 1) < ($1.id == selected ? 0 : 1) }
+        var boxes: [CGRect] = []
+        var items: [Item] = []
+        for place in ordered {
+            guard let point = model.globe.projected[place.id] else { continue }
+            let isSel = place.id == selected
+            let temp = model.forecasts[place.id].map { " \(Int($0.current.temperature.rounded()))°" } ?? ""
+            let text = place.name + temp
+            let w = CGFloat(text.count) * (isSel ? 8.4 : 7.0), h: CGFloat = 16
+            let candidates = [CGSize(width: 10 + w / 2, height: 0), CGSize(width: -10 - w / 2, height: 0),
+                              CGSize(width: 0, height: -16), CGSize(width: 0, height: 16)]
+            var chosen = candidates[0]
+            for c in candidates {
+                let r = CGRect(x: point.x + c.width - w / 2 - 4, y: point.y + c.height - h / 2, width: w + 8, height: h)
+                let onScreen = r.minX >= 4 && r.maxX <= width - 4
+                if onScreen && !boxes.contains(where: { $0.intersects(r) }) { chosen = c; break }
+            }
+            boxes.append(CGRect(x: point.x + chosen.width - w / 2 - 4, y: point.y + chosen.height - h / 2, width: w + 8, height: h))
+            items.append(Item(id: place.id, place: place, point: point, offset: chosen, selected: isSel, text: text))
+        }
+        return items
+    }
+}

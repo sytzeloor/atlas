@@ -1,0 +1,77 @@
+import SwiftUI
+
+/// Search for a place anywhere in the world, and manage the places you follow.
+struct PlacesView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [Place] = []
+    @State private var searching = false
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section {
+                        if searching && results.isEmpty {
+                            HStack { ProgressView(); Text("Searching").foregroundStyle(Theme.inkSoft) }
+                        } else if failed {
+                            Text("Search isn't reachable right now. Check your connection.").foregroundStyle(Theme.inkSoft)
+                        } else if results.isEmpty {
+                            Text("No places called \u{201C}\(query)\u{201D}. Try another spelling or a nearby city.").foregroundStyle(Theme.inkSoft)
+                        }
+                        ForEach(results) { place in
+                            Button {
+                                model.add(place)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(place.name).font(.serif(18)).foregroundStyle(Theme.ink)
+                                    if let r = place.region { Text(r).font(.system(size: 13)).foregroundStyle(Theme.inkSoft) }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Your places") {
+                    if let current = model.current {
+                        HStack {
+                            Text(current.name).font(.serif(18))
+                            Spacer()
+                            Label("My location", systemImage: "location.fill").labelStyle(SmallIconLabel())
+                                .font(.system(size: 12)).foregroundStyle(Theme.inkSoft)
+                        }
+                    }
+                    ForEach(model.saved) { place in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(place.name).font(.serif(18))
+                            if let r = place.region { Text(r).font(.system(size: 13)).foregroundStyle(Theme.inkSoft) }
+                        }
+                    }
+                    .onDelete { model.remove(atOffsets: $0) }
+                    .onMove { model.move(fromOffsets: $0, toOffset: $1) }
+                    if model.saved.isEmpty {
+                        Text("Search above to add cities you want to follow.").font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
+                    }
+                }
+            }
+            .navigationTitle("Places")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a city")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task(id: query) {
+                let q = query.trimmingCharacters(in: .whitespaces)
+                guard q.count >= 2 else { results = []; return }
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                searching = true; failed = false
+                do { results = try await OpenMeteo.search(q) } catch { if !Task.isCancelled { failed = true; results = [] } }
+                searching = false
+            }
+        }
+    }
+}

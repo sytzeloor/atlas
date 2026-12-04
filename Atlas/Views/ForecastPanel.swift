@@ -1,0 +1,302 @@
+import SwiftUI
+
+/// The sheet: one sentence when collapsed, the full forecast when pulled up. One scrolling page, no tabs.
+struct ForecastPanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let place = model.selected {
+                    if let f = model.forecasts[place.id] {
+                        NowHeader(forecast: f)
+                        Text(f.summary)
+                            .font(.serif(17))
+                            .foregroundStyle(Theme.ink)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 12)
+                        PlaceTabs().padding(.top, 14)
+                        Part("Rain, next three hours") { NowcastChart(forecast: f) }
+                        Part("Next 24 hours") { HourStrip(forecast: f) }
+                        Part("Ten days") { DayList(forecast: f) }
+                        Part("Today in detail") { DetailGrid(forecast: f) }
+                        Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.faint)
+                            .padding(.top, 22)
+                    } else if let message = model.failures[place.id] {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(place.name).font(.serif(28, .medium))
+                            Text(message).font(.system(size: 15)).foregroundStyle(Theme.inkSoft)
+                            Button("Try again") { Task { await model.refresh(place, force: true) } }
+                                .font(.system(size: 15, weight: .semibold))
+                            PlaceTabs().padding(.top, 6)
+                        }
+                    } else {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Getting the forecast for \(place.name)").font(.serif(17)).foregroundStyle(Theme.inkSoft)
+                        }
+                        .padding(.vertical, 24)
+                        PlaceTabs()
+                    }
+                } else {
+                    EmptyStart()
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 26)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 620, alignment: .leading)   // keep lines readable on a wide iPad drawer
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(Theme.ink)
+        }
+        .scrollIndicators(.hidden)
+        .sheet(isPresented: $model.showPlaces) { PlacesView() }
+    }
+}
+
+private struct EmptyStart: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.locationUnavailable ? "Where shall we look?" : "Finding where you are")
+                .font(.serif(26, .medium))
+            Text(model.locationUnavailable
+                 ? "Location is off for Atlas, so add a place to see its weather. You can turn location on in Settings."
+                 : "Atlas starts on your location. You can also add any place in the world.")
+                .font(.system(size: 15)).foregroundStyle(Theme.inkSoft)
+            Button("Add a place") { model.showPlaces = true }
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.top, 4)
+        }
+    }
+}
+
+private struct Part<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Rectangle().fill(Theme.rule).frame(height: 1).padding(.bottom, 6)
+            Text(title).font(.serif(18, .semibold))
+            content
+        }
+        .padding(.top, 22)
+    }
+}
+
+// MARK: Now
+
+private struct NowHeader: View {
+    let forecast: Forecast
+    var body: some View {
+        let c = forecast.current
+        HStack(alignment: .bottom) {
+            Text("\(Int(c.temperature.rounded()))°")
+                .font(.serif(66))
+                .kerning(-1)
+                .padding(.bottom, -8)
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: c.condition.symbol).font(.system(size: 18, weight: .light))
+                    Text(c.condition.name).font(.system(size: 16, weight: .semibold))
+                }
+                if let t = forecast.today {
+                    Text("High \(Int(t.high.rounded()))° Low \(Int(t.low.rounded()))°")
+                        .font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PlaceTabs: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 18) {
+                ForEach(model.places) { place in
+                    let on = place.id == model.selected?.id
+                    Button { model.select(place) } label: {
+                        Text(place.name)
+                            .font(.serif(16))
+                            .foregroundStyle(on ? Theme.ink : Theme.faint)
+                            .underline(on, color: Theme.ink)
+                    }
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                Button { model.showPlaces = true } label: {
+                    Text("Edit").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.inkSoft)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+// MARK: Rain, next three hours
+
+private struct NowcastChart: View {
+    let forecast: Forecast
+    private let maxValue = 1.2   // mm per 15 minutes; heavier rain sits at the top
+    private let light = 0.25, moderate = 0.75
+
+    var body: some View {
+        let slots = forecast.nowcast
+        let dry = slots.allSatisfy { $0.precipitation < 0.02 }
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                GeometryReader { geo in
+                    let h = geo.size.height
+                    ForEach([(light, "Light"), (moderate, "Moderate")], id: \.1) { v, label in
+                        let y = h - h * v / maxValue
+                        Path { p in p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: geo.size.width - 64, y: y)) }
+                            .stroke(Theme.rule, style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                        Text(label).font(.system(size: 10.5)).foregroundStyle(Theme.faint)
+                            .position(x: geo.size.width - 30, y: y)
+                    }
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ForEach(Array(slots.enumerated()), id: \.offset) { _, s in
+                            let v = min(s.precipitation, maxValue)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Ramp.rain.color(v / maxValue))
+                                .frame(height: max(v > 0.01 ? 3 : 0, h * v / maxValue))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(width: geo.size.width - 70, height: h, alignment: .bottom)
+                }
+                if dry {
+                    Text("Dry for the next three hours")
+                        .font(.serif(16)).foregroundStyle(Theme.inkSoft)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(height: 64)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xC9D4DB)).frame(height: 1) }
+
+            HStack {
+                ForEach([0, 4, 8], id: \.self) { i in
+                    if i < slots.count {
+                        Text(i == 0 ? "Now" : forecast.time(slots[i].time))
+                            .font(.system(size: 11)).foregroundStyle(Theme.faint)
+                        if i < 8 { Spacer() }
+                    }
+                }
+                Spacer().frame(width: 70)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(dry ? "No rain in the next three hours" : "Rain expected in the next three hours")
+    }
+}
+
+// MARK: Next 24 hours
+
+private struct HourStrip: View {
+    let forecast: Forecast
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+                ForEach(Array(forecast.hours.enumerated()), id: \.offset) { i, h in
+                    VStack(spacing: 6) {
+                        Text(i == 0 ? "Now" : forecast.time(h.time)).font(.system(size: 12.5)).foregroundStyle(Theme.inkSoft)
+                        Image(systemName: h.condition.symbol)
+                            .font(.system(size: 19, weight: .light))
+                            .frame(height: 24)
+                        Text("\(Int(h.temperature.rounded()))°").font(.serif(18))
+                        Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
+                            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                    }
+                    .frame(width: 48)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .padding(.horizontal, -24)
+        .contentMargins(.horizontal, 24, for: .scrollContent)
+    }
+}
+
+// MARK: Ten days
+
+private struct DayList: View {
+    let forecast: Forecast
+    var body: some View {
+        let days = forecast.days
+        let lo = days.map(\.low).min() ?? 0, hi = days.map(\.high).max() ?? 1
+        VStack(spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.offset) { i, d in
+                HStack(spacing: 8) {
+                    Text(forecast.dayName(d, index: i)).font(.serif(16)).frame(width: 92, alignment: .leading)
+                    Image(systemName: d.condition.symbol).font(.system(size: 17, weight: .light)).frame(width: 24)
+                    Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.rain).frame(width: 34, alignment: .leading)
+                    Text("\(Int(d.low.rounded()))°").font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 30, alignment: .trailing)
+                    RangeBar(low: d.low, high: d.high, min: lo, max: hi)
+                    Text("\(Int(d.high.rounded()))°").font(.system(size: 14)).frame(width: 30, alignment: .trailing)
+                }
+                .padding(.vertical, 8)
+                .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Theme.track).frame(height: 1) } }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+private struct RangeBar: View {
+    let low: Double, high: Double, min: Double, max: Double
+    var body: some View {
+        GeometryReader { geo in
+            let span = Swift.max(max - min, 1)
+            let x0 = (low - min) / span * geo.size.width, x1 = (high - min) / span * geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.track)
+                Capsule()
+                    .fill(LinearGradient(colors: [Ramp.temperature.color(low), Ramp.temperature.color(high)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: Swift.max(x1 - x0, 6))
+                    .offset(x: x0)
+            }
+        }
+        .frame(height: 5)
+    }
+}
+
+// MARK: Today in detail
+
+private struct DetailGrid: View {
+    let forecast: Forecast
+    var body: some View {
+        let c = forecast.current, today = forecast.today
+        let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int(((c.windDirection + 22.5).truncatingRemainder(dividingBy: 360)) / 45) % 8]
+        let items: [(String, String)] = [
+            ("Feels like", "\(Int(c.apparentTemperature.rounded()))°"),
+            ("Wind", "\(Int(c.windSpeed.rounded())) km/h \(compass)"),
+            ("Humidity", "\(Int(c.humidity.rounded()))%"),
+            ("UV index", "\(Int((today?.uvMax ?? c.uvIndex ?? 0).rounded())) max"),
+            ("Sunrise", today?.sunrise.map(forecast.time) ?? "–"),
+            ("Sunset", today?.sunset.map(forecast.time) ?? "–"),
+            ("Pressure", "\(Int(c.pressure.rounded())) hPa"),
+            ("Visibility", c.visibility.map { $0 >= 10_000 ? "\(Int($0 / 1000)) km" : String(format: "%.1f km", $0 / 1000) } ?? "–"),
+        ]
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], spacing: 0) {
+            ForEach(items, id: \.0) { k, v in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(k).font(.system(size: 12.5)).foregroundStyle(Theme.faint)
+                    Text(v).font(.serif(20))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 9)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.track).frame(height: 1) }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}

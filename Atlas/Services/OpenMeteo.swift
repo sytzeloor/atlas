@@ -1,0 +1,182 @@
+import Foundation
+
+/// Open-Meteo: free for non-commercial use, data under CC BY 4.0. https://open-meteo.com
+enum OpenMeteo {
+    enum Failure: LocalizedError {
+        case badResponse
+        var errorDescription: String? { "The forecast service didn't answer. Check your connection and try again." }
+    }
+
+    // MARK: Forecast
+
+    static func forecast(latitude: Double, longitude: Double) async throws -> (Forecast, String) {
+        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        c.queryItems = [
+            .init(name: "latitude", value: String(format: "%.4f", latitude)),
+            .init(name: "longitude", value: String(format: "%.4f", longitude)),
+            .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,pressure_msl,visibility,uv_index"),
+            .init(name: "minutely_15", value: "precipitation"),
+            .init(name: "forecast_minutely_15", value: "12"),
+            .init(name: "hourly", value: "temperature_2m,weather_code,precipitation_probability,is_day"),
+            .init(name: "forecast_hours", value: "25"),
+            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max"),
+            .init(name: "forecast_days", value: "10"),
+            .init(name: "timezone", value: "auto"),
+        ]
+        let (data, response) = try await URLSession.shared.data(from: c.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        let r = try JSONDecoder().decode(Response.self, from: data)
+        let tz = TimeZone(identifier: r.timezone) ?? TimeZone(secondsFromGMT: r.utc_offset_seconds) ?? .current
+
+        let stamp = DateFormatter(); stamp.locale = Locale(identifier: "en_US_POSIX"); stamp.timeZone = tz; stamp.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        let dayStamp = DateFormatter(); dayStamp.locale = Locale(identifier: "en_US_POSIX"); dayStamp.timeZone = tz; dayStamp.dateFormat = "yyyy-MM-dd"
+
+        let cur = r.current
+        let current = Forecast.Current(
+            temperature: cur.temperature_2m,
+            apparentTemperature: cur.apparent_temperature,
+            humidity: cur.relative_humidity_2m,
+            condition: WeatherCondition(code: cur.weather_code, isDay: cur.is_day == 1),
+            windSpeed: cur.wind_speed_10m,
+            windDirection: cur.wind_direction_10m,
+            pressure: cur.pressure_msl,
+            visibility: cur.visibility,
+            uvIndex: cur.uv_index)
+
+        var nowcast: [Forecast.Slot] = []
+        if let m = r.minutely_15 {
+            for (i, t) in m.time.enumerated() {
+                guard let d = stamp.date(from: t) else { continue }
+                nowcast.append(.init(time: d, precipitation: m.precipitation[safe: i].flatMap { $0 } ?? 0))
+            }
+        }
+
+        let h = r.hourly
+        var hours: [Forecast.Hour] = []
+        for (i, t) in h.time.enumerated() {
+            guard let d = stamp.date(from: t), let temp = h.temperature_2m[safe: i] ?? nil else { continue }
+            hours.append(.init(time: d, temperature: temp,
+                               condition: WeatherCondition(code: (h.weather_code[safe: i] ?? nil) ?? 3, isDay: ((h.is_day[safe: i] ?? nil) ?? 1) == 1),
+                               precipitationProbability: (h.precipitation_probability[safe: i] ?? nil) ?? 0))
+        }
+
+        let dd = r.daily
+        var days: [Forecast.Day] = []
+        for (i, t) in dd.time.enumerated() {
+            guard let d = dayStamp.date(from: t),
+                  let hi = dd.temperature_2m_max[safe: i] ?? nil,
+                  let lo = dd.temperature_2m_min[safe: i] ?? nil else { continue }
+            days.append(.init(date: d, high: hi, low: lo,
+                              condition: WeatherCondition(code: (dd.weather_code[safe: i] ?? nil) ?? 3, isDay: true),
+                              precipitationProbability: (dd.precipitation_probability_max[safe: i] ?? nil) ?? 0,
+                              sunrise: dd.sunrise[safe: i].flatMap { stamp.date(from: $0) },
+                              sunset: dd.sunset[safe: i].flatMap { stamp.date(from: $0) },
+                              uvMax: dd.uv_index_max[safe: i] ?? nil))
+        }
+
+        return (Forecast(fetchedAt: Date(), timeZone: tz, current: current, nowcast: nowcast, hours: hours, days: days), r.timezone)
+    }
+
+    private struct Response: Decodable {
+        let utc_offset_seconds: Int
+        let timezone: String
+        let current: Current
+        let minutely_15: Minutely?
+        let hourly: Hourly
+        let daily: Daily
+
+        struct Current: Decodable {
+            let temperature_2m: Double
+            let apparent_temperature: Double
+            let relative_humidity_2m: Double
+            let weather_code: Int
+            let is_day: Int
+            let wind_speed_10m: Double
+            let wind_direction_10m: Double
+            let pressure_msl: Double
+            let visibility: Double?
+            let uv_index: Double?
+        }
+        struct Minutely: Decodable { let time: [String]; let precipitation: [Double?] }
+        struct Hourly: Decodable {
+            let time: [String]
+            let temperature_2m: [Double?]
+            let weather_code: [Int?]
+            let precipitation_probability: [Int?]
+            let is_day: [Int?]
+        }
+        struct Daily: Decodable {
+            let time: [String]
+            let weather_code: [Int?]
+            let temperature_2m_max: [Double?]
+            let temperature_2m_min: [Double?]
+            let precipitation_probability_max: [Int?]
+            let sunrise: [String]
+            let sunset: [String]
+            let uv_index_max: [Double?]
+        }
+    }
+
+    // MARK: Place search
+
+    static func search(_ query: String) async throws -> [Place] {
+        var c = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+        c.queryItems = [.init(name: "name", value: query), .init(name: "count", value: "12"),
+                        .init(name: "language", value: "en"), .init(name: "format", value: "json")]
+        let (data, _) = try await URLSession.shared.data(from: c.url!)
+        struct R: Decodable {
+            struct Item: Decodable { let name: String; let latitude: Double; let longitude: Double; let country: String?; let admin1: String?; let timezone: String? }
+            let results: [Item]?
+        }
+        let r = try JSONDecoder().decode(R.self, from: data)
+        return (r.results ?? []).map { item in
+            let region = [item.admin1, item.country].compactMap { $0 }.filter { $0 != item.name }.joined(separator: ", ")
+            return Place(id: UUID(), name: item.name, region: region.isEmpty ? nil : region,
+                         latitude: item.latitude, longitude: item.longitude, timeZoneID: item.timezone)
+        }
+    }
+
+    // MARK: Coarse global temperature grid, for the temperature layer
+
+    struct Grid {
+        static let step = 15.0
+        static let lats = Array(stride(from: -75.0, through: 75.0, by: step))
+        static let lons = Array(stride(from: -180.0, to: 180.0, by: step))
+        var values: [[Double]]   // [latIndex][lonIndex]
+
+        /// Bilinear sample, wrapping in longitude and clamping in latitude.
+        func sample(lat: Double, lon: Double) -> Double {
+            let fy = min(max((lat - Grid.lats[0]) / Grid.step, 0), Double(Grid.lats.count - 1))
+            let fx = (lon - Grid.lons[0]) / Grid.step
+            let y0 = Int(fy.rounded(.down)), y1 = min(y0 + 1, Grid.lats.count - 1), ty = fy - Double(y0)
+            let n = Grid.lons.count
+            let x0f = fx.rounded(.down), tx = fx - x0f
+            let x0 = ((Int(x0f) % n) + n) % n, x1 = (x0 + 1) % n
+            let a = values[y0][x0] * (1 - tx) + values[y0][x1] * tx
+            let b = values[y1][x0] * (1 - tx) + values[y1][x1] * tx
+            return a * (1 - ty) + b * ty
+        }
+    }
+
+    static func temperatureGrid() async throws -> Grid {
+        var lats: [String] = [], lons: [String] = []
+        for la in Grid.lats { for lo in Grid.lons { lats.append(String(Int(la))); lons.append(String(Int(lo))) } }
+        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        c.queryItems = [.init(name: "latitude", value: lats.joined(separator: ",")),
+                        .init(name: "longitude", value: lons.joined(separator: ",")),
+                        .init(name: "current", value: "temperature_2m")]
+        let (data, _) = try await URLSession.shared.data(from: c.url!)
+        struct Item: Decodable { struct C: Decodable { let temperature_2m: Double? }; let current: C }
+        let items = try JSONDecoder().decode([Item].self, from: data)
+        guard items.count == lats.count else { throw Failure.badResponse }
+        var values: [[Double]] = []
+        for i in 0..<Grid.lats.count {
+            values.append((0..<Grid.lons.count).map { j in items[i * Grid.lons.count + j].current.temperature_2m ?? 0 })
+        }
+        return Grid(values: values)
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
