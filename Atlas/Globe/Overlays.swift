@@ -181,10 +181,17 @@ enum Overlays {
         return try await Task.detached(priority: .userInitiated) {
             let w = BaseMap.Result.maskWidth, h = BaseMap.Result.maskHeight
             var out = Raster(width: w, height: h)
+            // The grid stops at ±75°. Beyond it, ease toward the average of the last row,
+            // or every meridian would carry its own value up to the pole and draw a pinwheel.
+            let north = grid.values.last ?? [], south = grid.values.first ?? []
+            let northMean = north.reduce(0, +) / Double(max(north.count, 1))
+            let southMean = south.reduce(0, +) / Double(max(south.count, 1))
             for y in 0..<h {
                 for x in 0..<w {
                     let lat = out.latitude(y), lon = out.longitude(x)
-                    let c = Ramp.temperature.rgb(grid.sample(lat: lat, lon: lon))
+                    let k = smoothstep(70, 88, abs(lat))
+                    let t = grid.sample(lat: lat, lon: lon) * (1 - k) + (lat > 0 ? northMean : southMean) * k
+                    let c = Ramp.temperature.rgb(t)
                     let onLand = (landMask?[y * w + x] ?? 0) > 127
                     out.set(x, y, c.0, c.1, c.2, alpha: onLand ? 0.62 : 0.30)
                 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GlobeScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     let bottomInset: CGFloat
 
     var body: some View {
@@ -21,6 +22,13 @@ struct GlobeScreen: View {
                         model.globe.zoom(by: action.direction == .zoomIn ? 1 / 2.6 : 2.6)
                     }
                 GlobeLabels()
+                if let key = LayerKey.make(model.layer, units: model.units, dark: colorScheme == .dark) {
+                    LayerKeyView(key: key)
+                        .padding(.leading, 20).padding(.bottom, 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
                 if model.globe.isZoomedIn {
                     Button { model.globe.zoomOut() } label: {
                         Image(systemName: "globe")
@@ -35,6 +43,7 @@ struct GlobeScreen: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: model.globe.isZoomedIn)
+            .animation(.easeOut(duration: 0.2), value: model.layer)
             .padding(.bottom, bottomInset)
         }
         .background(Theme.mist.ignoresSafeArea())
