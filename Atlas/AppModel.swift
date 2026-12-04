@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftUI
+import WidgetKit
 
 @MainActor @Observable
 final class AppModel {
@@ -23,6 +24,7 @@ final class AppModel {
         didSet {
             // A dropped pin is not kept, so it is not remembered either.
             if let id = selectedID, id != Place.pinID { defaults.set(id.uuidString, forKey: Self.selectedKey) }
+            if oldValue != selectedID { shareWithWidget() }
         }
     }
     var selected: Place? { places.first { $0.id == selectedID } ?? places.first }
@@ -56,7 +58,10 @@ final class AppModel {
 
     /// How temperatures, wind and rain are shown. Follows the region until the user picks.
     var units: Units = .metric {
-        didSet { if let data = try? JSONEncoder().encode(units) { defaults.set(data, forKey: Self.unitsKey) } }
+        didSet {
+            if let data = try? JSONEncoder().encode(units) { defaults.set(data, forKey: Self.unitsKey) }
+            if oldValue != units { shareWithWidget() }
+        }
     }
     /// Shade the night side of the globe.
     var showNight = true {
@@ -82,10 +87,13 @@ final class AppModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let cache: ForecastCache
     @ObservationIgnored private var located = false
+    @ObservationIgnored private let shared: UserDefaults?
 
-    init(defaults: UserDefaults = .standard, locale: Locale = .current, cache: ForecastCache = .standard) {
+    /// `shared` is the App Group the home screen widget reads; nil keeps the widget out of it (tests).
+    init(defaults: UserDefaults = .standard, locale: Locale = .current, cache: ForecastCache = .standard, shared: UserDefaults? = nil) {
         self.defaults = defaults
         self.cache = cache
+        self.shared = shared
         if let data = defaults.data(forKey: Self.unitsKey), let u = try? JSONDecoder().decode(Units.self, from: data) {
             units = u
         } else {
@@ -287,12 +295,31 @@ final class AppModel {
             forecasts[place.id] = forecast
             if !place.isPin { cache.save(data, for: place.id) }
             failures[place.id] = nil
+            if place.id == selected?.id { shareWithWidget() }
             if place.timeZoneID != tzID, !place.isCurrentLocation, let i = saved.firstIndex(where: { $0.id == place.id }) {
                 saved[i].timeZoneID = tzID
             }
         } catch {
             failures[place.id] = (error as? LocalizedError)?.errorDescription ?? "The forecast couldn't be loaded. Try again in a moment."
         }
+    }
+
+    // MARK: Widget
+
+    /// Hand the place on screen to the home screen widget, with its latest forecast.
+    /// A dropped pin is passing, so the widget keeps the place before it.
+    func shareWithWidget() {
+        guard let shared, let place = selected else { return }
+        if place.isPin {
+            // Keep the widget's place, but in the units the reader now uses.
+            guard var kept = SharedStore.load(from: shared), kept.units != units else { return }
+            kept.units = units
+            SharedStore.save(kept, to: shared)
+        } else {
+            let last = cache.load(place.id)
+            SharedStore.save(.init(place: place, units: units, forecast: last?.data, fetchedAt: last?.fetchedAt), to: shared)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Time-lapse

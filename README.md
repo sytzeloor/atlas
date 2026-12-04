@@ -8,9 +8,13 @@ The forecast sheet has one sentence for what matters now, then rain in the next 
 
 Atlas opens where you left off: the same place and layer, with the last forecasts on screen at once, even offline. Units follow your region (°C or °F, km/h, mph, m/s, knots or Beaufort, mm or inches) and can be changed at the foot of the Places sheet. Light and dark mode both have their own map.
 
+A home screen widget (small, medium, and two Lock Screen sizes) shows the place last looked at in Atlas, fetches its own fresh forecast every half hour, and falls back on the app's last answer when offline.
+
 ## Running
 
 Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later.
+
+The app and widget share the App Group `group.app.atlasweather.Atlas`. The simulator needs nothing more; on a device, pick your team under Signing & Capabilities for both the **Atlas** and **AtlasWidgetExtension** targets so Xcode can register the group.
 
 ## Tests
 
@@ -18,7 +22,7 @@ Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later.
 scripts/test.sh
 ```
 
-Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, layer keys, time-lapse frames, units, the sun's position and night shading, day length and moon phases, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
+Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, the widget's content and shared store, VoiceOver sentences and text scaling, layer keys, time-lapse frames, units, the sun's position and night shading, day length and moon phases, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
 
 ## Data sources
 
@@ -37,8 +41,10 @@ The attribution lines live at the bottom of the forecast sheet and the Places sh
 ## Layout
 
 - `Atlas/Globe` – SceneKit globe and camera, base map drawing, satellite, temperature and wind overlays, the sun and night shading
-- `Atlas/Services` – Open-Meteo forecast and grids, air quality, location and naming, the offline forecast cache
-- `Atlas/Model` – places, forecasts, weather conditions, units
+- `Atlas/Services` – air quality, location and naming, the offline forecast cache
+- `Atlas/Model` – day length and moon phases, what VoiceOver reads
+- `Shared` – compiled into both the app and the widget: Open-Meteo fetching and parsing, forecasts, places, weather conditions, units, the data handed to the widget
+- `AtlasWidget` – the home screen and Lock Screen widget
 - `Atlas/Views` – SwiftUI screens: globe, forecast sheet, places and settings
 - `Atlas/AppModel.swift` – app state, saved places, dropped pins, refresh loop
 - `AtlasTests` – unit tests
