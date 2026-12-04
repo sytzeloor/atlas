@@ -305,6 +305,7 @@ final class AppModel {
             case .clouds: image = try await Overlays.clouds(dark: dark)
             case .rain: image = try await Overlays.rain(dark: dark)
             case .temperature: image = try await Overlays.temperature(landMask: landMask)
+            case .wind: image = try await Overlays.wind(dark: dark)
             }
             let now = Date()
             layerCache[key] = (image, now)
@@ -330,7 +331,7 @@ final class AppModel {
                 let h = min(max(Int((region.north - region.south) / 0.1), 32), size.1)
                 return try? await Overlays.rain(dark: dark, region: region, size: (w, h))
             }
-        case .temperature:
+        case .temperature, .wind:
             globe.overlayDetailRenderer = nil   // a smooth field; the world layer is sharp enough
         }
     }
@@ -341,6 +342,7 @@ final class AppModel {
         case .clouds: layerStamp = "Satellite, \(f.string(from: date))"
         case .rain: layerStamp = "Satellite estimate"
         case .temperature: layerStamp = "Now"
+        case .wind: layerStamp = "Wind at 10 m, now"
         }
     }
 }

@@ -2,13 +2,14 @@ import CoreGraphics
 import Foundation
 
 enum GlobeLayer: String, CaseIterable, Identifiable {
-    case clouds, rain, temperature
+    case clouds, rain, temperature, wind
     var id: String { rawValue }
     var title: String {
         switch self {
         case .clouds: return "Clouds"
         case .rain: return "Rain"
         case .temperature: return "Temperature"
+        case .wind: return "Wind"
         }
     }
     /// How long a fetched layer stays fresh.
@@ -16,7 +17,7 @@ enum GlobeLayer: String, CaseIterable, Identifiable {
         switch self {
         case .clouds: return 10 * 60
         case .rain: return 30 * 60
-        case .temperature: return 60 * 60
+        case .temperature, .wind: return 60 * 60
         }
     }
 }
@@ -28,6 +29,7 @@ enum GlobeLayer: String, CaseIterable, Identifiable {
 ///   EUMETSAT Meteosat 0° for Europe and Africa.
 /// Rain: NASA GIBS IMERG 30-minute precipitation estimate (a few hours behind real time).
 /// Temperature: Open-Meteo, a 15° grid of current temperatures, interpolated.
+/// Wind: Open-Meteo, a 10° grid of current wind, drawn as a speed wash with streaks along the flow.
 enum Overlays {
     static let width = 2048, height = 1024
 
@@ -189,5 +191,92 @@ enum Overlays {
             guard let image = out.makeImage() else { throw OpenMeteo.Failure.badResponse }
             return image
         }.value
+    }
+
+    // MARK: Wind
+
+    static func wind(dark: Bool) async throws -> CGImage {
+        let grid = try await OpenMeteo.windGrid()
+        return try await Task.detached(priority: .userInitiated) {
+            guard let image = windImage(grid, dark: dark) else { throw OpenMeteo.Failure.badResponse }
+            return image
+        }.value
+    }
+
+    /// The wind field as a texture: colour for speed, and short streaks that follow the flow,
+    /// fading in from the tail so they read as moving toward their bright end.
+    static func windImage(_ grid: OpenMeteo.WindGrid, dark: Bool, width: Int = 2048) -> CGImage? {
+        let height = width / 2
+        var wash = Raster(width: width, height: height)
+        for y in 0..<height {
+            let lat = wash.latitude(y)
+            for x in 0..<width {
+                let w = grid.sample(lat: lat, lon: wash.longitude(x))
+                let speed = (w.u * w.u + w.v * w.v).squareRoot()
+                let c = Ramp.wind.rgb(speed)
+                // The grid stops at 80°: fade out before the meridians meet, or the pole shows a pinwheel.
+                let polar = 1 - smoothstep(70, 82, abs(lat))
+                let a = ((dark ? 0.16 : 0.10) + (dark ? 0.42 : 0.48) * smoothstep(5, 70, speed)) * polar
+                if a > 0.004 { wash.set(x, y, c.0, c.1, c.2, alpha: a) }
+            }
+        }
+        guard let washImage = wash.makeImage(),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.draw(washImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let w = Double(width), h = Double(height), scale = w / 2048
+        func point(_ lat: Double, _ lon: Double) -> CGPoint { CGPoint(x: (lon + 180) / 360 * w, y: (lat + 90) / 180 * h) }
+        let ink: (CGFloat, CGFloat, CGFloat) = dark ? (0.89, 0.92, 0.93) : (0.12, 0.20, 0.26)
+        ctx.setLineCap(.round)
+        ctx.setLineWidth(1.5 * scale)
+        for seed in streakSeeds() {
+            let path = streamline(grid, from: seed)
+            guard path.count > 1 else { continue }
+            for k in 1..<path.count {
+                let a = point(path[k - 1].lat, path[k - 1].lon), b = point(path[k].lat, path[k].lon)
+                guard abs(a.x - b.x) < w / 2 else { continue }   // crossing the date line
+                let t = Double(k) / Double(path.count - 1)
+                ctx.setStrokeColor(red: ink.0, green: ink.1, blue: ink.2, alpha: (dark ? 0.62 : 0.5) * t)
+                ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    /// Where streaks start: every 3°, nudged by a fixed pseudo-random offset so they don't line up.
+    static func streakSeeds() -> [(lat: Double, lon: Double)] {
+        var state: UInt64 = 0x9E3779B97F4A7C15
+        func next() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        var out: [(Double, Double)] = []
+        for lat in stride(from: -75.0, through: 75.0, by: 3) {
+            // Fewer seeds toward the poles, where meridians crowd together.
+            let step = 3 / max(cos(lat * .pi / 180), 0.25)
+            for lon in stride(from: -180.0, to: 180.0, by: step) {
+                out.append((lat + (next() - 0.5) * 2.6, lon + (next() - 0.5) * step * 0.9))
+            }
+        }
+        return out
+    }
+
+    /// Follow the wind from a point. The streak's length grows with the wind speed; calm air draws nothing.
+    static func streamline(_ grid: OpenMeteo.WindGrid, from start: (lat: Double, lon: Double), steps: Int = 12) -> [(lat: Double, lon: Double)] {
+        var p = start, out = [start]
+        for _ in 0..<steps {
+            let w = grid.sample(lat: p.lat, lon: p.lon)
+            let speed = (w.u * w.u + w.v * w.v).squareRoot()
+            guard speed >= 3 else { break }
+            let k = 0.011   // degrees per step for each km/h
+            p.lat += w.v * k
+            p.lon += w.u * k / max(cos(p.lat * .pi / 180), 0.2)
+            if p.lon > 180 { p.lon -= 360 } else if p.lon < -180 { p.lon += 360 }
+            guard abs(p.lat) < 78 else { break }
+            out.append(p)
+        }
+        return out
     }
 }

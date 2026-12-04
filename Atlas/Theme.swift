@@ -89,6 +89,9 @@ struct Ramp {
     /// Rain intensity, 0 (light) to 1 (heavy).
     static let rain = Ramp(stops: [(0, hex(0x8FB7DA)), (0.5, hex(0x2F64A8)), (1, hex(0x4B3B8C))])
 
+    /// Wind speed, km/h: calm sage through ochre to a deep rust in a storm.
+    static let wind = Ramp(stops: [(5, hex(0xC9DCC8)), (20, hex(0x9CC4B4)), (40, hex(0xE6C67E)), (65, hex(0xD98A5B)), (100, hex(0xA4474A))])
+
     /// The same scale lifted for the dark globe: dark blues would vanish into the night sea.
     static let rainOnDark = Ramp(stops: [(0, hex(0x4F86C6)), (0.5, hex(0x8CC2F5)), (1, hex(0xD9C8FF))])
 }

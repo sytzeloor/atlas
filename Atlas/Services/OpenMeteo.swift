@@ -206,6 +206,69 @@ enum OpenMeteo {
     }
 }
 
+extension OpenMeteo {
+    /// Wind on a 10° grid: eastward (u) and northward (v) components in km/h.
+    struct WindGrid {
+        static let step = 10.0
+        static let lats = Array(stride(from: -80.0, through: 80.0, by: step))
+        static let lons = Array(stride(from: -180.0, to: 180.0, by: step))
+        var u: [[Double]], v: [[Double]]
+
+        /// Bilinear sample of both components, wrapping in longitude and clamping in latitude.
+        func sample(lat: Double, lon: Double) -> (u: Double, v: Double) {
+            let fy = min(max((lat - Self.lats[0]) / Self.step, 0), Double(Self.lats.count - 1))
+            let fx = (lon - Self.lons[0]) / Self.step
+            let y0 = Int(fy.rounded(.down)), y1 = min(y0 + 1, Self.lats.count - 1), ty = fy - Double(y0)
+            let n = Self.lons.count
+            let x0f = fx.rounded(.down), tx = fx - x0f
+            let x0 = ((Int(x0f) % n) + n) % n, x1 = (x0 + 1) % n
+            func blend(_ m: [[Double]]) -> Double {
+                let a = m[y0][x0] * (1 - tx) + m[y0][x1] * tx
+                let b = m[y1][x0] * (1 - tx) + m[y1][x1] * tx
+                return a * (1 - ty) + b * ty
+            }
+            return (blend(u), blend(v))
+        }
+
+        /// Components from a speed and the direction the wind blows from, in degrees.
+        static func components(speed: Double, from direction: Double) -> (u: Double, v: Double) {
+            let r = direction * .pi / 180
+            return (-speed * sin(r), -speed * cos(r))
+        }
+    }
+
+    static func windGrid() async throws -> WindGrid {
+        var lats: [String] = [], lons: [String] = []
+        for la in WindGrid.lats { for lo in WindGrid.lons { lats.append(String(Int(la))); lons.append(String(Int(lo))) } }
+        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        c.queryItems = [.init(name: "latitude", value: lats.joined(separator: ",")),
+                        .init(name: "longitude", value: lons.joined(separator: ",")),
+                        .init(name: "current", value: "wind_speed_10m,wind_direction_10m")]
+        var request = URLRequest(url: c.url!); request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        return try parseWindGrid(data)
+    }
+
+    static func parseWindGrid(_ data: Data) throws -> WindGrid {
+        struct Item: Decodable { struct C: Decodable { let wind_speed_10m: Double?; let wind_direction_10m: Double? }; let current: C }
+        let items = try JSONDecoder().decode([Item].self, from: data)
+        let rows = WindGrid.lats.count, cols = WindGrid.lons.count
+        guard items.count == rows * cols else { throw Failure.badResponse }
+        var u: [[Double]] = [], v: [[Double]] = []
+        for i in 0..<rows {
+            var ur: [Double] = [], vr: [Double] = []
+            for j in 0..<cols {
+                let c = items[i * cols + j].current
+                let w = WindGrid.components(speed: c.wind_speed_10m ?? 0, from: c.wind_direction_10m ?? 0)
+                ur.append(w.u); vr.append(w.v)
+            }
+            u.append(ur); v.append(vr)
+        }
+        return WindGrid(u: u, v: v)
+    }
+}
+
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
