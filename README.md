@@ -4,7 +4,7 @@ A globe-first weather app for iPhone and iPad, in a calm printed-atlas style. Fr
 
 Spin the globe and switch between live clouds, rain, temperature and wind, each with a small key in the corner. Play back the last three hours of clouds, or the latest hours of satellite rain, and scrub through them. Pinch or double-tap to zoom in on any place; clouds and rain sharpen as you get closer. The night side of the earth is shaded where the sun has set. Tap anywhere on the globe to see its forecast, and keep it as one of your places if you like.
 
-The forecast sheet has one sentence for what matters now, then rain in the next three hours, the next 24 hours, ten days (tap a day to open it up hour by hour), today in detail, and air quality with pollen.
+The forecast sheet has one sentence for what matters now, then rain in the next three hours, the next 24 hours, ten days (tap a day to open it up hour by hour), today in detail, sun and moon (day length and how it is changing, the moon's phase and the next full or new moon, all worked out on the phone), and air quality with pollen.
 
 Atlas opens where you left off: the same place and layer, with the last forecasts on screen at once, even offline. Units follow your region (°C or °F, km/h, mph, m/s, knots or Beaufort, mm or inches) and can be changed at the foot of the Places sheet. Light and dark mode both have their own map.
 
@@ -18,7 +18,7 @@ Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later.
 scripts/test.sh
 ```
 
-Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, layer keys, time-lapse frames, units, the sun's position and night shading, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
+Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, layer keys, time-lapse frames, units, the sun's position and night shading, day length and moon phases, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
 
 ## Data sources
 

@@ -59,6 +59,12 @@ struct Forecast {
         return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
 
+    /// "Wed 9 Dec", in the place's own time zone.
+    func weekday(_ date: Date) -> String {
+        let f = DateFormatter(); f.timeZone = timeZone; f.locale = Locale(identifier: "en_GB"); f.dateFormat = "EEE d MMM"
+        return f.string(from: date)
+    }
+
     func dayName(_ day: Day, index: Int) -> String {
         if index == 0 { return "Today" }
         if index == 1 { return "Tomorrow" }

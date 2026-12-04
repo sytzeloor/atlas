@@ -29,6 +29,7 @@ struct ForecastPanel: View {
                         Part("Next 24 hours") { HourStrip(forecast: f) }
                         Part("Ten days") { DayList(forecast: f) }
                         Part("Today in detail") { DetailGrid(forecast: f) }
+                        Part("Sun and moon") { AlmanacPanel(forecast: f, latitude: place.latitude) }
                         if let air = model.air[place.id], air.index(us: false) != nil || !air.pollen.isEmpty {
                             Part(air.pollen.isEmpty ? "Air" : "Air and pollen") { AirPanel(air: air) }
                         }
@@ -391,8 +392,8 @@ private struct DetailGrid: View {
             ("Wind", "\(model.units.windSpeed(c.windSpeed)) \(compass)"),
             ("Humidity", "\(Int(c.humidity.rounded()))%"),
             ("UV index", "\(Int((today?.uvMax ?? c.uvIndex ?? 0).rounded())) max"),
-            ("Sunrise", today?.sunrise.map(forecast.time) ?? "–"),
-            ("Sunset", today?.sunset.map(forecast.time) ?? "–"),
+            ("Rain today", today?.precipitationSum.map(model.units.rainAmount) ?? "–"),
+            ("Wind up to", today?.windMax.map(model.units.windSpeed) ?? "–"),
             ("Pressure", "\(Int(c.pressure.rounded())) hPa"),
             ("Visibility", c.visibility.map(model.units.distance) ?? "–"),
         ]
@@ -408,6 +409,93 @@ private struct DetailGrid: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+// MARK: Sun and moon
+
+private struct AlmanacPanel: View {
+    let forecast: Forecast
+    let latitude: Double
+
+    var body: some View {
+        let now = Date()
+        let today = forecast.today
+        let hours = Almanac.dayLength(latitude: latitude, on: today?.sunrise ?? now)
+        let phase = Almanac.phase(at: now)
+        let lit = Almanac.illumination(at: now)
+        let full = Almanac.nextFullMoon(after: now), new = Almanac.nextNewMoon(after: now)
+        let (soon, soonName) = full < new ? (full, "Full moon") : (new, "New moon")
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Daylight").font(.system(size: 12.5)).foregroundStyle(Theme.faint)
+                Text(Almanac.duration(hours: hours)).font(.serif(20))
+                if let change = Almanac.change(latitude: latitude, on: today?.sunrise ?? now) {
+                    Text(change).font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                }
+                if let rise = today?.sunrise, let set = today?.sunset {
+                    Text("\(forecast.time(rise)) to \(forecast.time(set))").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            HStack(alignment: .top, spacing: 12) {
+                MoonView(illumination: lit, waxing: Almanac.isWaxing(at: now), southern: latitude < 0)
+                    .frame(width: 40, height: 40)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(phase.rawValue).font(.serif(18))
+                    Text("\(Int((lit * 100).rounded()))% lit").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                    Text("\(soonName) \(forecast.weekday(soon))").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The moon as an engraver would draw it: the lit part in paper white, the rest in shadow.
+struct MoonView: View {
+    let illumination: Double
+    let waxing: Bool
+    /// Seen from the southern hemisphere the moon is lit from the other side.
+    var southern = false
+
+    var body: some View {
+        Canvas { ctx, size in
+            let r = min(size.width, size.height) / 2
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            ctx.fill(disc, with: .color(Theme.ink.opacity(0.78)))
+            ctx.fill(Self.litPath(center: c, radius: r, illumination: illumination, rightSide: waxing != southern),
+                     with: .color(Color(red: 0.96, green: 0.95, blue: 0.90)))
+            ctx.stroke(disc, with: .color(Theme.ink.opacity(0.5)), lineWidth: 0.75)
+        }
+    }
+
+    /// The lit region: a half disc on the sunward side, plus or minus the half-ellipse of the terminator.
+    static func litPath(center c: CGPoint, radius r: CGFloat, illumination k: Double, rightSide: Bool) -> Path {
+        var p = Path()
+        let side: CGFloat = rightSide ? 1 : -1
+        // The terminator's half-width: r at new and full, 0 at the quarters.
+        let w = r * CGFloat(abs(1 - 2 * k))
+        let steps = 48
+        // Limb: from top to bottom along the lit side.
+        for i in 0...steps {
+            let t = Double(i) / Double(steps) * .pi
+            let pt = CGPoint(x: c.x + side * r * CGFloat(sin(t)), y: c.y - r * CGFloat(cos(t)))
+            i == 0 ? p.move(to: pt) : p.addLine(to: pt)
+        }
+        // Terminator: from bottom back to top; bulging toward the dark side when more than half is lit.
+        let bulge: CGFloat = k > 0.5 ? -side : side
+        for i in 0...steps {
+            let t = Double(i) / Double(steps) * .pi
+            p.addLine(to: CGPoint(x: c.x + bulge * w * CGFloat(sin(t)), y: c.y + r * CGFloat(cos(t))))
+        }
+        p.closeSubpath()
+        return p
     }
 }
 
