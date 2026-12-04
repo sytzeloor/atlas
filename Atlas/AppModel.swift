@@ -34,6 +34,18 @@ final class AppModel {
     var layerStamp = ""
     var showPlaces = false
 
+    /// How temperatures, wind and rain are shown. Follows the region until the user picks.
+    var units: Units = .metric {
+        didSet { if let data = try? JSONEncoder().encode(units) { defaults.set(data, forKey: Self.unitsKey) } }
+    }
+    /// Shade the night side of the globe.
+    var showNight = true {
+        didSet {
+            defaults.set(showNight, forKey: Self.nightKey)
+            if showNight { Task { await updateNight() } } else { globe.setNight(nil) }
+        }
+    }
+
     @ObservationIgnored private var layerCache: [String: (image: CGImage, at: Date)] = [:]
     @ObservationIgnored private var landMask: [UInt8]?
     @ObservationIgnored private var started = false
@@ -41,11 +53,19 @@ final class AppModel {
     @ObservationIgnored private var baseCache: [Bool: CGImage] = [:]
     @ObservationIgnored private var baseRendering = false
     private static let storeKey = "places.v1"
+    private static let unitsKey = "units.v1"
+    private static let nightKey = "night.v1"
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, locale: Locale = .current) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: Self.unitsKey), let u = try? JSONDecoder().decode(Units.self, from: data) {
+            units = u
+        } else {
+            units = .forLocale(locale)
+        }
+        if defaults.object(forKey: Self.nightKey) != nil { showNight = defaults.bool(forKey: Self.nightKey) }
         globe.onTap = { [weak self] lat, lon in self?.inspect(latitude: lat, longitude: lon) }
         globe.detailRenderer = { [weak self] region in
             let palette: MapPalette = self?.dark == true ? .dark : .light
@@ -111,6 +131,7 @@ final class AppModel {
 
     /// Shade the night side of the globe, as it is right now.
     func updateNight(at date: Date = .now) async {
+        guard showNight else { globe.setNight(nil); return }
         let dark = self.dark
         let image = await Task.detached(priority: .utility) { Sun.nightTexture(at: date, dark: dark) }.value
         globe.setNight(image)

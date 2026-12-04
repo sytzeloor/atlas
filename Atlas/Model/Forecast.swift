@@ -51,7 +51,9 @@ struct Forecast {
 
     // MARK: The one sentence on the sheet
 
-    var summary: String {
+    var summary: String { summary(in: .metric) }
+
+    func summary(in units: Units) -> String {
         let wetThreshold = 0.05
         let frozen = current.condition.isFrozen || (hours.prefix(3).contains { $0.condition.isFrozen })
         let noun = frozen ? "Snow" : (current.condition.sky == .drizzle ? "Drizzle" : "Rain")
@@ -74,8 +76,8 @@ struct Forecast {
         guard days.count > 1 else { return first }
         let diff = days[1].high - days[0].high
         let second: String
-        if diff >= 3 { second = "Warmer tomorrow, up to \(Int(days[1].high.rounded()))°." }
-        else if diff <= -3 { second = "Colder tomorrow, up to \(Int(days[1].high.rounded()))°." }
+        if diff >= 3 { second = "Warmer tomorrow, up to \(units.temp(days[1].high))." }
+        else if diff <= -3 { second = "Colder tomorrow, up to \(units.temp(days[1].high))." }
         else if days[1].precipitationProbability >= 60 { second = "A wet day tomorrow." }
         else if days[1].precipitationProbability <= 15 { second = "A dry day tomorrow." }
         else { second = "Much the same tomorrow." }

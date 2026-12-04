@@ -171,7 +171,7 @@ struct GlobeLabels: View {
         for place in ordered {
             guard let point = model.globe.projected[place.id] else { continue }
             let isSel = place.id == selected
-            let temp = model.forecasts[place.id].map { " \(Int($0.current.temperature.rounded()))°" } ?? ""
+            let temp = model.forecasts[place.id].map { " " + model.units.temp($0.current.temperature) } ?? ""
             let text = place.name + temp
             let w = CGFloat(text.count) * (isSel ? 8.4 : 7.0), h: CGFloat = 16
             let candidates = [CGSize(width: 10 + w / 2, height: 0), CGSize(width: -10 - w / 2, height: 0),

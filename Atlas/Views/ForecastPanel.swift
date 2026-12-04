@@ -11,7 +11,7 @@ struct ForecastPanel: View {
                 if let place = model.selected {
                     if let f = model.forecasts[place.id] {
                         NowHeader(forecast: f)
-                        Text(f.summary)
+                        Text(f.summary(in: model.units))
                             .font(.serif(17))
                             .foregroundStyle(Theme.ink)
                             .lineSpacing(2)
@@ -94,10 +94,11 @@ private struct Part<Content: View>: View {
 
 private struct NowHeader: View {
     let forecast: Forecast
+    @Environment(AppModel.self) private var model
     var body: some View {
         let c = forecast.current
         HStack(alignment: .bottom) {
-            Text("\(Int(c.temperature.rounded()))°")
+            Text(model.units.temp(c.temperature))
                 .font(.serif(66))
                 .kerning(-1)
                 .padding(.bottom, -8)
@@ -108,7 +109,7 @@ private struct NowHeader: View {
                     Text(c.condition.name).font(.system(size: 16, weight: .semibold))
                 }
                 if let t = forecast.today {
-                    Text("High \(Int(t.high.rounded()))° Low \(Int(t.low.rounded()))°")
+                    Text("High \(model.units.temp(t.high)) Low \(model.units.temp(t.low))")
                         .font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
                 }
             }
@@ -222,6 +223,7 @@ private struct NowcastChart: View {
 
 private struct HourStrip: View {
     let forecast: Forecast
+    @Environment(AppModel.self) private var model
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 4) {
@@ -231,7 +233,7 @@ private struct HourStrip: View {
                         Image(systemName: h.condition.symbol)
                             .font(.system(size: 19, weight: .light))
                             .frame(height: 24)
-                        Text("\(Int(h.temperature.rounded()))°").font(.serif(18))
+                        Text(model.units.temp(h.temperature)).font(.serif(18))
                         Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
                             .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.rain)
                     }
@@ -250,6 +252,7 @@ private struct HourStrip: View {
 
 private struct DayList: View {
     let forecast: Forecast
+    @Environment(AppModel.self) private var model
     var body: some View {
         let days = forecast.days
         let lo = days.map(\.low).min() ?? 0, hi = days.map(\.high).max() ?? 1
@@ -260,9 +263,9 @@ private struct DayList: View {
                     Image(systemName: d.condition.symbol).font(.system(size: 17, weight: .light)).frame(width: 24)
                     Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.rain).frame(width: 34, alignment: .leading)
-                    Text("\(Int(d.low.rounded()))°").font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 30, alignment: .trailing)
+                    Text(model.units.temp(d.low)).font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 30, alignment: .trailing)
                     RangeBar(low: d.low, high: d.high, min: lo, max: hi)
-                    Text("\(Int(d.high.rounded()))°").font(.system(size: 14)).frame(width: 30, alignment: .trailing)
+                    Text(model.units.temp(d.high)).font(.system(size: 14)).frame(width: 30, alignment: .trailing)
                 }
                 .padding(.vertical, 8)
                 .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Theme.track).frame(height: 1) } }
@@ -294,18 +297,19 @@ private struct RangeBar: View {
 
 private struct DetailGrid: View {
     let forecast: Forecast
+    @Environment(AppModel.self) private var model
     var body: some View {
         let c = forecast.current, today = forecast.today
         let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int(((c.windDirection + 22.5).truncatingRemainder(dividingBy: 360)) / 45) % 8]
         let items: [(String, String)] = [
-            ("Feels like", "\(Int(c.apparentTemperature.rounded()))°"),
-            ("Wind", "\(Int(c.windSpeed.rounded())) km/h \(compass)"),
+            ("Feels like", model.units.temp(c.apparentTemperature)),
+            ("Wind", "\(model.units.windSpeed(c.windSpeed)) \(compass)"),
             ("Humidity", "\(Int(c.humidity.rounded()))%"),
             ("UV index", "\(Int((today?.uvMax ?? c.uvIndex ?? 0).rounded())) max"),
             ("Sunrise", today?.sunrise.map(forecast.time) ?? "–"),
             ("Sunset", today?.sunset.map(forecast.time) ?? "–"),
             ("Pressure", "\(Int(c.pressure.rounded())) hPa"),
-            ("Visibility", c.visibility.map { $0 >= 10_000 ? "\(Int($0 / 1000)) km" : String(format: "%.1f km", $0 / 1000) } ?? "–"),
+            ("Visibility", c.visibility.map(model.units.distance) ?? "–"),
         ]
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], spacing: 0) {
             ForEach(items, id: \.0) { k, v in

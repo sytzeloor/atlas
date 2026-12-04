@@ -55,6 +55,7 @@ struct PlacesView: View {
                         Text("Search above to add cities you want to follow.").font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
                     }
                 }
+                if query.isEmpty { SettingsSection() }
             }
             .navigationTitle("Places")
             .navigationBarTitleDisplayMode(.inline)
@@ -73,5 +74,32 @@ struct PlacesView: View {
                 searching = false
             }
         }
+    }
+}
+
+/// Units and globe options, at the foot of the places list.
+private struct SettingsSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Section {
+            Picker("Temperature", selection: $model.units.temperature) {
+                ForEach(Units.Temperature.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Wind", selection: $model.units.wind) {
+                ForEach(Units.Wind.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Rain", selection: $model.units.rain) {
+                ForEach(Units.Rain.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Show night on the globe", isOn: $model.showNight)
+        } header: {
+            Text("Settings")
+        } footer: {
+            Text("Forecasts by Open-Meteo. Clouds and rain from NASA GIBS and EUMETSAT. Maps from Natural Earth.")
+                .font(.system(size: 12))
+        }
+        .font(.system(size: 16))
     }
 }
