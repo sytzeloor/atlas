@@ -1,26 +1,46 @@
 # Atlas
 
-A globe-first weather app for iPhone and iPad, in a calm printed-atlas style.
-Spin the globe, switch between live clouds, rain and temperature, and pull up the forecast sheet for rain in the next three hours, the next 24 hours, ten days and today's details.
+A globe-first weather app for iPhone and iPad, in a calm printed-atlas style. Free, no accounts, no API keys.
 
-Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later. No API keys needed.
+Spin the globe and switch between live clouds, rain, temperature and wind. Pinch or double-tap to zoom in on any place; clouds and rain sharpen as you get closer. The night side of the earth is shaded where the sun has set. Tap anywhere on the globe to see its forecast, and keep it as one of your places if you like.
+
+The forecast sheet has one sentence for what matters now, then rain in the next three hours, the next 24 hours, ten days (tap a day to open it up hour by hour), today in detail, and air quality with pollen.
+
+Atlas opens where you left off: the same place and layer, with the last forecasts on screen at once, even offline. Units follow your region (°C or °F, km/h, mph, m/s, knots or Beaufort, mm or inches) and can be changed at the foot of the Places sheet. Light and dark mode both have their own map.
+
+## Running
+
+Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later.
+
+## Tests
+
+```bash
+scripts/test.sh
+```
+
+Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, units, the sun's position and night shading, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
 
 ## Data sources
 
 | What | Source | Terms |
 |---|---|---|
-| Forecasts, place search, temperature layer | [Open-Meteo](https://open-meteo.com) | Free for non-commercial use, CC BY 4.0, attribution required |
+| Forecasts, place search, temperature and wind layers | [Open-Meteo](https://open-meteo.com) | Free for non-commercial use, CC BY 4.0, attribution required |
+| Air quality and pollen | [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api), from CAMS (Copernicus) | CC BY 4.0; pollen covers Europe, in season |
 | Live clouds (Americas, Pacific, Asia) | [NASA GIBS](https://www.earthdata.nasa.gov/gibs), GOES-East/West and Himawari infrared, every 10 min | Open, credit NASA |
 | Live clouds (Europe, Africa) | [EUMETSAT](https://view.eumetsat.int) Meteosat 0° IR 10.8 | Free, credit EUMETSAT |
 | Rain on the globe | NASA GIBS, IMERG 30-minute precipitation estimate (a few hours behind real time) | Open, credit NASA |
 | Base map | [Natural Earth](https://www.naturalearthdata.com) 1:50m land and borders | Public domain |
+| Place names for tapped spots | Apple's geocoder (CoreLocation) | Part of iOS |
 
-The attribution line lives at the bottom of the forecast sheet.
+The attribution lines live at the bottom of the forecast sheet and the Places sheet.
 
 ## Layout
 
-- `Atlas/Globe` – SceneKit globe, base map drawing, satellite and temperature overlays
-- `Atlas/Services` – Open-Meteo client, location
-- `Atlas/Views` – SwiftUI screens: globe, forecast sheet, places
-- `Atlas/AppModel.swift` – app state, saved places, refresh loop
+- `Atlas/Globe` – SceneKit globe and camera, base map drawing, satellite, temperature and wind overlays, the sun and night shading
+- `Atlas/Services` – Open-Meteo forecast and grids, air quality, location and naming, the offline forecast cache
+- `Atlas/Model` – places, forecasts, weather conditions, units
+- `Atlas/Views` – SwiftUI screens: globe, forecast sheet, places and settings
+- `Atlas/AppModel.swift` – app state, saved places, dropped pins, refresh loop
+- `AtlasTests` – unit tests
+- `scripts/test.sh` – run the tests; `scripts/make-icon.swift` – draws the app icon from the Natural Earth data
 - `design/` – the HTML design explorations
