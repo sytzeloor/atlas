@@ -68,3 +68,10 @@ enum Fixtures {
             })
     }
 }
+
+extension ForecastCache {
+    /// A cache in a fresh temporary folder, so tests never see the app's own.
+    static func temporary() -> ForecastCache {
+        ForecastCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent("atlas-tests-\(UUID().uuidString)"))
+    }
+}

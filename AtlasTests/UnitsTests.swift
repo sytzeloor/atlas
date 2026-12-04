@@ -65,19 +65,19 @@ struct UnitsSettingTests {
 
     @Test func defaultsToTheRegionAndRemembersAChoice() {
         let d = freshDefaults()
-        let model = AppModel(defaults: d, locale: Locale(identifier: "en_US"))
+        let model = AppModel(defaults: d, locale: Locale(identifier: "en_US"), cache: .temporary())
         #expect(model.units == .imperial)
         model.units.temperature = .celsius
-        let again = AppModel(defaults: d, locale: Locale(identifier: "en_US"))
+        let again = AppModel(defaults: d, locale: Locale(identifier: "en_US"), cache: .temporary())
         #expect(again.units.temperature == .celsius)
         #expect(again.units.wind == .mph)
     }
 
     @Test func remembersTheNightSetting() {
         let d = freshDefaults()
-        let model = AppModel(defaults: d)
+        let model = AppModel(defaults: d, cache: .temporary())
         #expect(model.showNight)
         model.showNight = false
-        #expect(AppModel(defaults: d).showNight == false)
+        #expect(AppModel(defaults: d, cache: .temporary()).showNight == false)
     }
 }

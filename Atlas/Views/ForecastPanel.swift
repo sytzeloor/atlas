@@ -17,6 +17,12 @@ struct ForecastPanel: View {
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 12)
+                        if Date().timeIntervalSince(f.fetchedAt) > 45 * 60 {
+                            Label("Forecast from \(GlobeScreen.clock(f.fetchedAt, .current)). It will update when Atlas can reach the forecast service.",
+                                  systemImage: "clock.arrow.circlepath")
+                                .font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                                .padding(.top, 10)
+                        }
                         if place.isPin { PinActions().padding(.top, 14) }
                         PlaceTabs().padding(.top, 14)
                         Part("Rain, next three hours") { NowcastChart(forecast: f) }
@@ -230,7 +236,7 @@ private struct HourStrip: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 4) {
-                ForEach(Array(forecast.hours.enumerated()), id: \.offset) { i, h in
+                ForEach(Array(forecast.upcomingHours().enumerated()), id: \.offset) { i, h in
                     VStack(spacing: 6) {
                         Text(i == 0 ? "Now" : forecast.time(h.time)).font(.system(size: 12.5)).foregroundStyle(Theme.inkSoft)
                         Image(systemName: h.condition.symbol)

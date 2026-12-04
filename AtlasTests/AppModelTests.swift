@@ -13,7 +13,7 @@ import Testing
     }
 
     @Test func addsAndSelects() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         let oslo = place("Oslo", 59.91, 10.75)
         model.add(oslo)
         #expect(model.saved.map(\.name) == ["Oslo"])
@@ -21,22 +21,22 @@ import Testing
     }
 
     @Test func doesNotAddTheSamePlaceTwice() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         model.add(place("Oslo", 59.91, 10.75))
         model.add(place("Oslo again", 59.912, 10.751))
         #expect(model.saved.count == 1)
     }
 
     @Test func remembersPlacesAcrossLaunches() {
-        let first = AppModel(defaults: defaults)
+        let first = AppModel(defaults: defaults, cache: .temporary())
         first.add(place("Lima", -12.05, -77.04))
         first.add(place("Hobart", -42.88, 147.33))
-        let second = AppModel(defaults: defaults)
+        let second = AppModel(defaults: defaults, cache: .temporary())
         #expect(second.saved.map(\.name) == ["Lima", "Hobart"])
     }
 
     @Test func removingTheSelectedPlaceSelectsAnother() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         let a = place("A", 10, 10), b = place("B", 20, 20)
         model.add(a); model.add(b)
         #expect(model.selected?.id == b.id)
@@ -46,14 +46,14 @@ import Testing
     }
 
     @Test func reorders() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         ["A", "B", "C"].enumerated().forEach { model.add(place($0.element, Double($0.offset), 0)) }
         model.move(fromOffsets: [2], toOffset: 0)
         #expect(model.saved.map(\.name) == ["C", "A", "B"])
     }
 
     @Test func currentLocationComesFirst() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         model.add(place("Oslo", 59.91, 10.75))
         model.current = Place(id: Place.currentLocationID, name: "Here", region: nil, latitude: 1, longitude: 1,
                               timeZoneID: nil, isCurrentLocation: true)
@@ -71,7 +71,7 @@ import Testing
     }
 
     @Test func inspectingDropsAPinAndSelectsIt() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         model.inspect(latitude: 10, longitude: 20, nameIt: false)
         #expect(model.pinned?.isPin == true)
         #expect(model.selected?.id == Place.pinID)
@@ -84,7 +84,7 @@ import Testing
     }
 
     @Test func keepingThePinSavesItAsANewPlace() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         model.inspect(latitude: 10, longitude: 20, nameIt: false)
         model.keepPin()
         #expect(model.pinned == nil)
@@ -95,7 +95,7 @@ import Testing
     }
 
     @Test func droppingThePinSelectsAnotherPlace() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         let oslo = Place(id: UUID(), name: "Oslo", region: nil, latitude: 59.9, longitude: 10.7, timeZoneID: nil)
         model.add(oslo)
         model.inspect(latitude: 10, longitude: 20, nameIt: false)
@@ -105,8 +105,8 @@ import Testing
     }
 
     @Test func pinsAreNotPersisted() {
-        let model = AppModel(defaults: defaults)
+        let model = AppModel(defaults: defaults, cache: .temporary())
         model.inspect(latitude: 10, longitude: 20, nameIt: false)
-        #expect(AppModel(defaults: defaults).places.isEmpty)
+        #expect(AppModel(defaults: defaults, cache: .temporary()).places.isEmpty)
     }
 }

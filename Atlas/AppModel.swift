@@ -9,12 +9,22 @@ final class AppModel {
 
     /// Places the user added. The current location is kept separately and always comes first.
     var saved: [Place] = [] { didSet { persist(); syncMarkers() } }
-    var current: Place? { didSet { syncMarkers() } }
+    var current: Place? {
+        didSet {
+            syncMarkers()
+            if let current, let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: Self.currentKey) }
+        }
+    }
     /// A spot tapped on the globe; shown last, until kept or dropped.
     var pinned: Place? { didSet { syncMarkers() } }
     var places: [Place] { (current.map { [$0] } ?? []) + saved + (pinned.map { [$0] } ?? []) }
 
-    var selectedID: UUID?
+    var selectedID: UUID? {
+        didSet {
+            // A dropped pin is not kept, so it is not remembered either.
+            if let id = selectedID, id != Place.pinID { defaults.set(id.uuidString, forKey: Self.selectedKey) }
+        }
+    }
     var selected: Place? { places.first { $0.id == selectedID } ?? places.first }
 
     var forecasts: [UUID: Forecast] = [:]
@@ -26,8 +36,9 @@ final class AppModel {
     var layer: GlobeLayer = .clouds {
         didSet {
             guard oldValue != layer else { return }
+            defaults.set(layer.rawValue, forKey: Self.layerKey)
             globe.overlayDetailRenderer = nil   // the sharp patch belongs to the old layer
-            Task { await loadLayer() }
+            if started { Task { await loadLayer() } }
         }
     }
     @ObservationIgnored private var appliedOverlay: String?
@@ -57,11 +68,17 @@ final class AppModel {
     private static let storeKey = "places.v1"
     private static let unitsKey = "units.v1"
     private static let nightKey = "night.v1"
+    private static let currentKey = "current.v1"
+    private static let selectedKey = "selected.v1"
+    private static let layerKey = "layer.v1"
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let cache: ForecastCache
+    @ObservationIgnored private var located = false
 
-    init(defaults: UserDefaults = .standard, locale: Locale = .current) {
+    init(defaults: UserDefaults = .standard, locale: Locale = .current, cache: ForecastCache = .standard) {
         self.defaults = defaults
+        self.cache = cache
         if let data = defaults.data(forKey: Self.unitsKey), let u = try? JSONDecoder().decode(Units.self, from: data) {
             units = u
         } else {
@@ -77,7 +94,23 @@ final class AppModel {
            let list = try? JSONDecoder().decode([Place].self, from: data) {
             saved = list
         }
+        restore()
         syncMarkers()
+    }
+
+    /// Open where the user left off: the last location, place and layer, with the last forecasts.
+    private func restore() {
+        if let data = defaults.data(forKey: Self.currentKey), let place = try? JSONDecoder().decode(Place.self, from: data) {
+            current = place
+        }
+        if let raw = defaults.string(forKey: Self.layerKey), let l = GlobeLayer(rawValue: raw) { layer = l }
+        if let raw = defaults.string(forKey: Self.selectedKey), let id = UUID(uuidString: raw), places.contains(where: { $0.id == id }) {
+            selectedID = id
+        }
+        for p in places {
+            guard let stored = cache.load(p.id), let (f, _) = try? OpenMeteo.parseForecast(stored.data, fetchedAt: stored.fetchedAt) else { continue }
+            forecasts[p.id] = f
+        }
     }
 
     // MARK: Lifecycle
@@ -88,7 +121,8 @@ final class AppModel {
 
         location.onPlace = { [weak self] place in
             guard let self else { return }
-            let first = self.current == nil
+            let first = !self.located
+            self.located = true
             self.current = place
             if first && (self.selectedID == nil || self.selectedID == place.id) { self.select(place) }
             Task { await self.refresh(place, force: true) }
@@ -99,7 +133,7 @@ final class AppModel {
             if self.selectedID == nil, let first = self.saved.first { self.select(first) }
         }
         location.start()
-        if let first = saved.first, current == nil { globe.flyTo(latitude: first.latitude, longitude: first.longitude, animated: false) }
+        if let place = selected { globe.flyTo(latitude: place.latitude, longitude: place.longitude, animated: false) }
 
         await updateBase()
         await updateNight()
@@ -173,7 +207,7 @@ final class AppModel {
     func remove(atOffsets offsets: IndexSet) {
         let removed = offsets.map { saved[$0].id }
         saved.remove(atOffsets: offsets)
-        removed.forEach { forecasts[$0] = nil }
+        removed.forEach { forecasts[$0] = nil; air[$0] = nil; cache.remove($0) }
         if let id = selectedID, removed.contains(id), let p = places.first { select(p) }
     }
 
@@ -240,8 +274,10 @@ final class AppModel {
             self.air[place.id] = a
         }
         do {
-            let (forecast, tzID) = try await OpenMeteo.forecast(latitude: place.latitude, longitude: place.longitude)
+            let data = try await OpenMeteo.forecastData(latitude: place.latitude, longitude: place.longitude)
+            let (forecast, tzID) = try OpenMeteo.parseForecast(data)
             forecasts[place.id] = forecast
+            if !place.isPin { cache.save(data, for: place.id) }
             failures[place.id] = nil
             if place.timeZoneID != tzID, !place.isCurrentLocation, let i = saved.firstIndex(where: { $0.id == place.id }) {
                 saved[i].timeZoneID = tzID

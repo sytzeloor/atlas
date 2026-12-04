@@ -10,6 +10,11 @@ enum OpenMeteo {
     // MARK: Forecast
 
     static func forecast(latitude: Double, longitude: Double) async throws -> (Forecast, String) {
+        try parseForecast(try await forecastData(latitude: latitude, longitude: longitude))
+    }
+
+    /// The raw forecast answer, so it can be kept for offline use.
+    static func forecastData(latitude: Double, longitude: Double) async throws -> Data {
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         c.queryItems = [
             .init(name: "latitude", value: String(format: "%.4f", latitude)),
@@ -24,7 +29,7 @@ enum OpenMeteo {
         ]
         let (data, response) = try await URLSession.shared.data(from: c.url!)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
-        return try parseForecast(data)
+        return data
     }
 
     /// Turn an Open-Meteo forecast response into a `Forecast`, plus the time zone identifier it is in.

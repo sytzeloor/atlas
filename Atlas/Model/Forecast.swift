@@ -39,6 +39,12 @@ struct Forecast {
 
     var today: Day? { days.first }
 
+    /// The next day of hours from now. A forecast kept from earlier still starts at the present hour.
+    func upcomingHours(now: Date = Date()) -> [Hour] {
+        guard !timeline.isEmpty else { return hours }
+        return Array(timeline.filter { $0.time > now.addingTimeInterval(-3600) }.prefix(25))
+    }
+
     /// The hours of one day, in the forecast's own time zone.
     func hours(on day: Day) -> [Hour] {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
