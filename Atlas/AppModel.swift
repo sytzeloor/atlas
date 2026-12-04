@@ -38,6 +38,7 @@ final class AppModel {
             guard oldValue != layer else { return }
             defaults.set(layer.rawValue, forKey: Self.layerKey)
             globe.overlayDetailRenderer = nil   // the sharp patch belongs to the old layer
+            stopLapse(reload: false)
             if started { Task { await loadLayer() } }
         }
     }
@@ -45,6 +46,12 @@ final class AppModel {
     @ObservationIgnored private var loadingLayer: String?
     var layerLoading = false
     var layerStamp = ""
+    /// The time-lapse on show, if any.
+    var lapse: TimeLapse?
+    /// How much of a time-lapse has arrived while it loads, 0–1; nil when none is loading.
+    var lapseLoading: Double?
+    var lapsePlaying = false
+    @ObservationIgnored private var lapseTask: Task<Void, Never>?
     var showPlaces = false
 
     /// How temperatures, wind and rain are shown. Follows the region until the user picks.
@@ -159,6 +166,7 @@ final class AppModel {
         guard dark != self.dark || baseCache.isEmpty else { return }
         self.dark = dark
         globe.invalidateDetail()
+        stopLapse(reload: false)   // its frames were drawn for the other palette
         if started { Task { await loadLayer() } }
         if baseCache[dark] == nil { globe.setSea(dark ? MapPalette.dark.sea : MapPalette.light.sea) }
         Task { await updateBase() }
@@ -287,9 +295,69 @@ final class AppModel {
         }
     }
 
+    // MARK: Time-lapse
+
+    /// Fetch the last few hours of the current layer and play them on the globe.
+    func playLapse() {
+        guard TimeLapse.supports(layer), lapseLoading == nil else { return }
+        if lapse != nil { lapsePlaying = true; runLapse(); return }
+        let layer = self.layer, dark = self.dark
+        lapseLoading = 0
+        lapseTask?.cancel()
+        lapseTask = Task { [weak self] in
+            let loop = await TimeLapse.load(layer, dark: dark) { p in self?.lapseLoading = p }
+            guard let self, !Task.isCancelled, self.layer == layer else { return }
+            self.lapseLoading = nil
+            guard let loop else { self.layerStamp = "Couldn't load the last hours"; return }
+            self.globe.overlayDetailRenderer = nil   // the close-up patch would hide the loop
+            self.appliedOverlay = nil
+            self.lapse = loop
+            self.lapsePlaying = true
+            self.globe.setOverlayFrame(loop.frame.image)
+            self.runLapse()
+        }
+    }
+
+    private func runLapse() {
+        lapseTask?.cancel()
+        lapseTask = Task { [weak self] in
+            while let self, self.lapsePlaying, var loop = self.lapse, !Task.isCancelled {
+                // Linger on the newest frame so the eye can find where things are now.
+                try? await Task.sleep(for: .milliseconds(loop.isLast ? 1400 : 450))
+                guard !Task.isCancelled, self.lapsePlaying, self.lapse != nil else { return }
+                loop.advance()
+                self.lapse = loop
+                self.globe.setOverlayFrame(loop.frame.image)
+            }
+        }
+    }
+
+    func pauseLapse() {
+        lapsePlaying = false
+        lapseTask?.cancel()
+    }
+
+    /// Show one frame of the loop, paused.
+    func seekLapse(_ fraction: Double) {
+        guard var loop = lapse else { return }
+        pauseLapse()
+        loop.seek(fraction)
+        lapse = loop
+        globe.setOverlayFrame(loop.frame.image)
+    }
+
+    /// Back to the live layer.
+    func stopLapse(reload: Bool = true) {
+        lapseTask?.cancel(); lapseTask = nil
+        let had = lapse != nil || lapseLoading != nil
+        lapse = nil; lapseLoading = nil; lapsePlaying = false
+        if had && reload && started { Task { await loadLayer() } }
+    }
+
     // MARK: Globe layers
 
     func loadLayer() async {
+        guard lapse == nil else { return }
         let layer = self.layer, dark = self.dark
         let key = "\(layer)-\(dark)"
         if let cached = layerCache[key], Date().timeIntervalSince(cached.at) < layer.lifetime {
@@ -309,7 +377,7 @@ final class AppModel {
             }
             let now = Date()
             layerCache[key] = (image, now)
-            if self.layer == layer && self.dark == dark { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
+            if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
         } catch {
             if self.layer == layer { layerStamp = "Couldn't load \(layer.title.lowercased())" }
         }

@@ -182,6 +182,15 @@ final class GlobeController: NSObject {
         night.geometry?.firstMaterial?.diffuse.contents = image ?? UIColor.clear
     }
 
+    /// Swap the overlay at once, for the frames of a time-lapse.
+    func setOverlayFrame(_ image: CGImage) {
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        overlay.opacity = 1
+        overlay.geometry?.firstMaterial?.diffuse.contents = image
+        SCNTransaction.commit()
+    }
+
     func setOverlay(_ image: CGImage?) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.25

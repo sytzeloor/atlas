@@ -46,6 +46,9 @@ struct Raster {
         pixels[i + 2] = UInt8(min(b * a, 255)); pixels[i + 3] = UInt8(a * 255)
     }
 
+    /// Whether any pixel is drawn at all.
+    var hasData: Bool { stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 0 } }
+
     func makeImage() -> CGImage? {
         let data = Data(pixels) as CFData
         guard let provider = CGDataProvider(data: data) else { return nil }

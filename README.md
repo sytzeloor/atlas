@@ -2,7 +2,7 @@
 
 A globe-first weather app for iPhone and iPad, in a calm printed-atlas style. Free, no accounts, no API keys.
 
-Spin the globe and switch between live clouds, rain, temperature and wind. Pinch or double-tap to zoom in on any place; clouds and rain sharpen as you get closer. The night side of the earth is shaded where the sun has set. Tap anywhere on the globe to see its forecast, and keep it as one of your places if you like.
+Spin the globe and switch between live clouds, rain, temperature and wind, each with a small key in the corner. Play back the last three hours of clouds, or the latest hours of satellite rain, and scrub through them. Pinch or double-tap to zoom in on any place; clouds and rain sharpen as you get closer. The night side of the earth is shaded where the sun has set. Tap anywhere on the globe to see its forecast, and keep it as one of your places if you like.
 
 The forecast sheet has one sentence for what matters now, then rain in the next three hours, the next 24 hours, ten days (tap a day to open it up hour by hour), today in detail, and air quality with pollen.
 
@@ -18,7 +18,7 @@ Open `Atlas.xcodeproj` in Xcode and run the **Atlas** scheme. iOS 18 or later.
 scripts/test.sh
 ```
 
-Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, units, the sun's position and night shading, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
+Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another destination as the first argument. The tests never touch the network: forecasts, air quality, grids and caches all run from fixtures and temporary folders. They cover parsing, the forecast sentence, layer keys, time-lapse frames, units, the sun's position and night shading, wind streamlines, the globe maths and base map, and the app model (places, pins, restoring state, the offline cache).
 
 ## Data sources
 
@@ -27,7 +27,7 @@ Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another 
 | Forecasts, place search, temperature and wind layers | [Open-Meteo](https://open-meteo.com) | Free for non-commercial use, CC BY 4.0, attribution required |
 | Air quality and pollen | [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api), from CAMS (Copernicus) | CC BY 4.0; pollen covers Europe, in season |
 | Live clouds (Americas, Pacific, Asia) | [NASA GIBS](https://www.earthdata.nasa.gov/gibs), GOES-East/West and Himawari infrared, every 10 min | Open, credit NASA |
-| Live clouds (Europe, Africa) | [EUMETSAT](https://view.eumetsat.int) Meteosat 0° IR 10.8 | Free, credit EUMETSAT |
+| Live clouds (Europe, Africa) | [EUMETSAT](https://view.eumetsat.int) Meteosat 0° IR 10.8, always asked for by its newest scan time (about 75 minutes behind), since the server's untimed answer is stale | Free, credit EUMETSAT |
 | Rain on the globe | NASA GIBS, IMERG 30-minute precipitation estimate (a few hours behind real time) | Open, credit NASA |
 | Base map | [Natural Earth](https://www.naturalearthdata.com) 1:50m land and borders | Public domain |
 | Place names for tapped spots | Apple's geocoder (CoreLocation) | Part of iOS |

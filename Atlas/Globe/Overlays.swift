@@ -33,7 +33,7 @@ enum GlobeLayer: String, CaseIterable, Identifiable {
 enum Overlays {
     static let width = 2048, height = 1024
 
-    private static func wms(_ base: String, layers: String, size: (Int, Int), region r: BaseMap.Region = .world) -> URL {
+    static func wms(_ base: String, layers: String, size: (Int, Int), region r: BaseMap.Region = .world, time: Date? = nil) -> URL {
         var c = URLComponents(string: base)!
         c.queryItems = [
             .init(name: "SERVICE", value: "WMS"), .init(name: "REQUEST", value: "GetMap"), .init(name: "VERSION", value: "1.1.1"),
@@ -41,8 +41,27 @@ enum Overlays {
             .init(name: "BBOX", value: "\(r.west),\(r.south),\(r.east),\(r.north)"), .init(name: "WIDTH", value: "\(size.0)"), .init(name: "HEIGHT", value: "\(size.1)"),
             .init(name: "FORMAT", value: "image/png"), .init(name: "TRANSPARENT", value: "TRUE"),
         ]
+        if let time { c.queryItems!.append(.init(name: "TIME", value: timeFormat.string(from: time))) }
         return c.url!
     }
+
+    static let timeFormat: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
+    }()
+
+    /// Remembers Meteosat's newest scan time for a few minutes, so close-zoom patches don't each ask.
+    actor MeteosatClock {
+        static let shared = MeteosatClock()
+        private var value: (time: Date, at: Date)?
+        func cached(now: Date = .now) -> Date? {
+            guard let value, now.timeIntervalSince(value.at) < 5 * 60 else { return nil }
+            return value.time
+        }
+        func store(_ time: Date, now: Date = .now) { value = (time, now) }
+    }
+
+    /// Raised when a past frame came back without data (IMERG before it has caught up).
+    struct EmptyFrame: Error {}
 
     private static func fetch(_ url: URL, attempts: Int = 3) async throws -> Data {
         var lastError: Error = OpenMeteo.Failure.badResponse
@@ -67,12 +86,46 @@ enum Overlays {
     static let patchSize = (1024, 1024)
 
     /// Clouds for the whole world, or for one region at close zoom.
-    static func clouds(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height)) async throws -> CGImage {
+    static let meteosatURL = "https://view.eumetsat.int/geoserver/wms"
+
+    /// When the newest Meteosat scan was taken; it trails real time by over an hour.
+    ///
+    /// Meteosat must always be asked for by time: without one, EUMETSAT's server answers with a
+    /// stale picture that does not match the other satellites.
+    static func meteosatLatest() async -> Date? {
+        if let cached = await MeteosatClock.shared.cached() { return cached }
+        guard let data = try? await fetch(URL(string: "https://view.eumetsat.int/geoserver/msg_fes/ir108/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0")!),
+              let xml = String(data: data, encoding: .utf8),
+              let latest = latestTime(inCapabilities: xml) else { return nil }
+        await MeteosatClock.shared.store(latest)
+        return latest
+    }
+
+    /// The Meteosat time to ask for: the newest scan, or a guess at it from its usual delay.
+    static func meteosatTime(for time: Date?, now: Date = .now) async -> Date {
+        if let time { return time }
+        if let latest = await meteosatLatest() { return latest }
+        return TimeLapse.floor(now.addingTimeInterval(-90 * 60), to: 15 * 60)
+    }
+
+    /// The default of the time dimension in a WMS capabilities document.
+    static func latestTime(inCapabilities xml: String) -> Date? {
+        guard let dim = xml.range(of: #"<Dimension[^>]*name="time"[^>]*>"#, options: .regularExpression),
+              let def = xml[dim].range(of: #"default="[^"]+""#, options: .regularExpression) else { return nil }
+        let value = xml[def].dropFirst(9).dropLast()
+        let f = ISO8601DateFormatter()
+        f.formatOptions = value.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+        return f.date(from: String(value))
+    }
+
+    static func clouds(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height),
+                       time: Date? = nil) async throws -> CGImage {
         let (width, height) = size
         async let gibsData = fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
                                        layers: "GOES-East_ABI_Band13_Clean_Infrared,GOES-West_ABI_Band13_Clean_Infrared,Himawari_AHI_Band13_Clean_Infrared",
-                                       size: size, region: region))
-        async let eumData = fetch(wms("https://view.eumetsat.int/geoserver/wms", layers: "msg_fes:ir108", size: size, region: region))
+                                       size: size, region: region, time: time))
+        let eumTime = await meteosatTime(for: time)
+        async let eumData = fetch(wms(meteosatURL, layers: "msg_fes:ir108", size: size, region: region, time: eumTime))
         let g = try await gibsData
         let e = try? await eumData   // Europe and Africa are optional; the rest still works without them.
 
@@ -91,7 +144,7 @@ enum Overlays {
                     if let eum, abs(lon) < 72, abs(lat) < 78 {
                         let p = eum.pixel(x, y)
                         // Taper toward the edge of the disc's useful view, so clouds thin out instead of stopping at a line.
-                        if p.a > 0.5 { eumA = smoothstep(0.28, 0.60, (p.r + p.g + p.b) / 765) * (1 - smoothstep(68, 78, abs(lat))) }
+                        if p.a > 0.5 { eumA = smoothstep(0.30, 0.70, (p.r + p.g + p.b) / 765) * (1 - smoothstep(68, 78, abs(lat))) }
                     }
                     let eumWeight = eumA == nil ? 0 : 1 - smoothstep(60, 72, abs(lon))
                     var gibsA = 0.0
@@ -135,12 +188,14 @@ enum Overlays {
     // MARK: Rain
 
     /// Rain for the whole world, or for one region at close zoom.
-    static func rain(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height)) async throws -> CGImage {
+    static func rain(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height), time: Date? = nil) async throws -> CGImage {
         let (width, height) = size
         let data = try await fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
-                                       layers: "IMERG_Precipitation_Rate_30min", size: size, region: region))
+                                       layers: "IMERG_Precipitation_Rate_30min", size: size, region: region, time: time))
         return try await Task.detached(priority: .userInitiated) {
             guard let src = Raster(data: data, width: width, height: height, region: region) else { throw OpenMeteo.Failure.badResponse }
+            // Somewhere on earth it is always raining; a frame with none has not been made yet.
+            if time != nil, region == .world, !src.hasData { throw EmptyFrame() }
             var out = Raster(width: width, height: height, region: region)
             for y in 0..<height {
                 for x in 0..<width {

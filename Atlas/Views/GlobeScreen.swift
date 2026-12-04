@@ -22,13 +22,14 @@ struct GlobeScreen: View {
                         model.globe.zoom(by: action.direction == .zoomIn ? 1 / 2.6 : 2.6)
                     }
                 GlobeLabels()
-                if let key = LayerKey.make(model.layer, units: model.units, dark: colorScheme == .dark) {
-                    LayerKeyView(key: key)
-                        .padding(.leading, 20).padding(.bottom, 20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.lapse != nil { LapsePlayer().transition(.opacity) }
+                    if let key = LayerKey.make(model.layer, units: model.units, dark: colorScheme == .dark) {
+                        LayerKeyView(key: key).allowsHitTesting(false).transition(.opacity)
+                    }
                 }
+                .padding(.leading, 20).padding(.bottom, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 if model.globe.isZoomedIn {
                     Button { model.globe.zoomOut() } label: {
                         Image(systemName: "globe")
@@ -44,6 +45,7 @@ struct GlobeScreen: View {
             }
             .animation(.easeOut(duration: 0.2), value: model.globe.isZoomedIn)
             .animation(.easeOut(duration: 0.2), value: model.layer)
+            .animation(.easeOut(duration: 0.2), value: model.lapse == nil)
             .padding(.bottom, bottomInset)
         }
         .background(Theme.mist.ignoresSafeArea())
@@ -136,10 +138,27 @@ struct LayerPicker: View {
     }
 
     @ViewBuilder private var status: some View {
-        if model.layerLoading {
-            ProgressView().controlSize(.mini).frame(height: 14)
-        } else {
-            Text(model.layerStamp).font(.system(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1).fixedSize()
+        HStack(spacing: 10) {
+            if model.layerLoading {
+                ProgressView().controlSize(.mini).frame(height: 14)
+            } else {
+                Text(model.layerStamp).font(.system(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1).fixedSize()
+            }
+            if TimeLapse.supports(model.layer) && model.lapse == nil {
+                if let p = model.lapseLoading {
+                    ProgressView(value: p).progressViewStyle(.linear).tint(Theme.inkSoft).frame(width: 46)
+                        .accessibilityLabel("Loading the last hours")
+                } else {
+                    Button { model.playLapse() } label: {
+                        Label(model.layer == .rain ? "Play recent hours" : "Play last 3 hours", systemImage: "play.fill")
+                            .labelStyle(SmallIconLabel())
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Theme.inkSoft)
+                            .lineLimit(1).fixedSize()
+                    }
+                    .disabled(model.layerLoading)
+                }
+            }
         }
     }
 }
@@ -215,5 +234,55 @@ struct GlobeLabels: View {
             items.append(Item(id: place.id, place: place, point: point, offset: chosen, selected: isSel, text: text))
         }
         return items
+    }
+}
+
+/// Plays and scrubs a time-lapse, under the globe like the date line under a printed weather chart.
+struct LapsePlayer: View {
+    @Environment(AppModel.self) private var model
+    private let track: CGFloat = 150
+
+    var body: some View {
+        if let lapse = model.lapse {
+            HStack(spacing: 10) {
+                Button { model.lapsePlaying ? model.pauseLapse() : model.playLapse() } label: {
+                    Image(systemName: model.lapsePlaying ? "pause.fill" : "play.fill").font(.system(size: 12))
+                        .frame(width: 26, height: 26)
+                }
+                .accessibilityLabel(model.lapsePlaying ? "Pause" : "Play")
+                VStack(alignment: .leading, spacing: 3) {
+                    ZStack(alignment: .leading) {
+                        HStack(spacing: 0) {
+                            ForEach(0..<lapse.frames.count, id: \.self) { i in
+                                if i > 0 { Spacer(minLength: 0) }
+                                Rectangle().fill(Theme.faint).frame(width: 1, height: i == lapse.index ? 0 : 5)
+                            }
+                        }
+                        Circle().fill(Theme.ink).frame(width: 9, height: 9)
+                            .offset(x: lapse.progress * (track - 9))
+                    }
+                    .frame(width: track, height: 10)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                        model.seekLapse(min(max(g.location.x / track, 0), 1))
+                    })
+                    Text(lapse.label()).font(.system(size: 10.5).monospacedDigit())
+                }
+                Button { model.stopLapse() } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).frame(width: 26, height: 26)
+                }
+                .accessibilityLabel("Back to now")
+            }
+            .foregroundStyle(Theme.inkSoft)
+            .padding(.horizontal, 6).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.paper.opacity(0.85)))
+            .accessibilityElement(children: .contain)
+            .accessibilityValue(lapse.label())
+            .accessibilityAdjustableAction { dir in
+                var i = lapse.index + (dir == .increment ? 1 : -1)
+                i = min(max(i, 0), lapse.frames.count - 1)
+                model.seekLapse(Double(i) / Double(max(lapse.frames.count - 1, 1)))
+            }
+        }
     }
 }
