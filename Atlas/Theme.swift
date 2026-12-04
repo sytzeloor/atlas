@@ -52,6 +52,16 @@ extension Font {
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .serif)
     }
+
+    /// Serif text that follows the reader's text size.
+    static func serifScaled(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: TypeScale.scaled(size), weight: weight, design: .serif)
+    }
+
+    /// Plain text that follows the reader's text size.
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: TypeScale.scaled(size), weight: weight)
+    }
 }
 
 /// A colour scale defined by stops, usable both for SwiftUI and for raw pixel work.

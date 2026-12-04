@@ -27,8 +27,8 @@ struct PlacesView: View {
                                 dismiss()
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(place.name).font(.serif(18)).foregroundStyle(Theme.ink)
-                                    if let r = place.region { Text(r).font(.system(size: 13)).foregroundStyle(Theme.inkSoft) }
+                                    Text(place.name).font(.serifScaled(18)).foregroundStyle(Theme.ink)
+                                    if let r = place.region { Text(r).font(.ui(13)).foregroundStyle(Theme.inkSoft) }
                                 }
                             }
                         }
@@ -37,22 +37,22 @@ struct PlacesView: View {
                 Section("Your places") {
                     if let current = model.current {
                         HStack {
-                            Text(current.name).font(.serif(18))
+                            Text(current.name).font(.serifScaled(18))
                             Spacer()
                             Label("My location", systemImage: "location.fill").labelStyle(SmallIconLabel())
-                                .font(.system(size: 12)).foregroundStyle(Theme.inkSoft)
+                                .font(.ui(12)).foregroundStyle(Theme.inkSoft)
                         }
                     }
                     ForEach(model.saved) { place in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(place.name).font(.serif(18))
-                            if let r = place.region { Text(r).font(.system(size: 13)).foregroundStyle(Theme.inkSoft) }
+                            Text(place.name).font(.serifScaled(18))
+                            if let r = place.region { Text(r).font(.ui(13)).foregroundStyle(Theme.inkSoft) }
                         }
                     }
                     .onDelete { model.remove(atOffsets: $0) }
                     .onMove { model.move(fromOffsets: $0, toOffset: $1) }
                     if model.saved.isEmpty {
-                        Text("Search above to add cities you want to follow.").font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
+                        Text("Search above to add cities you want to follow.").font(.ui(14)).foregroundStyle(Theme.inkSoft)
                     }
                 }
                 if query.isEmpty { SettingsSection() }
@@ -98,8 +98,8 @@ private struct SettingsSection: View {
             Text("Settings")
         } footer: {
             Text("Forecasts by Open-Meteo. Clouds and rain from NASA GIBS and EUMETSAT. Maps from Natural Earth.")
-                .font(.system(size: 12))
+                .font(.ui(12))
         }
-        .font(.system(size: 16))
+        .font(.ui(16))
     }
 }

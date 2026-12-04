@@ -12,7 +12,7 @@ struct ForecastPanel: View {
                     if let f = model.forecasts[place.id] {
                         NowHeader(forecast: f)
                         Text(f.summary(in: model.units))
-                            .font(.serif(17))
+                            .font(.serifScaled(17))
                             .foregroundStyle(Theme.ink)
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -20,7 +20,7 @@ struct ForecastPanel: View {
                         if Date().timeIntervalSince(f.fetchedAt) > 45 * 60 {
                             Label("Forecast from \(GlobeScreen.clock(f.fetchedAt, .current)). It will update when Atlas can reach the forecast service.",
                                   systemImage: "clock.arrow.circlepath")
-                                .font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                                .font(.ui(13)).foregroundStyle(Theme.inkSoft)
                                 .padding(.top, 10)
                         }
                         if place.isPin { PinActions().padding(.top, 14) }
@@ -34,21 +34,21 @@ struct ForecastPanel: View {
                             Part(air.pollen.isEmpty ? "Air" : "Air and pollen") { AirPanel(air: air) }
                         }
                         Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Air quality from CAMS via Open-Meteo. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG.")
-                            .font(.system(size: 11.5))
+                            .font(.ui(11.5))
                             .foregroundStyle(Theme.faint)
                             .padding(.top, 22)
                     } else if let message = model.failures[place.id] {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(place.name).font(.serif(28, .medium))
-                            Text(message).font(.system(size: 15)).foregroundStyle(Theme.inkSoft)
+                            Text(place.name).font(.serifScaled(28, .medium))
+                            Text(message).font(.ui(15)).foregroundStyle(Theme.inkSoft)
                             Button("Try again") { Task { await model.refresh(place, force: true) } }
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.ui(15, weight: .semibold))
                             PlaceTabs().padding(.top, 6)
                         }
                     } else {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("Getting the forecast for \(place.name)").font(.serif(17)).foregroundStyle(Theme.inkSoft)
+                            Text("Getting the forecast for \(place.name)").font(.serifScaled(17)).foregroundStyle(Theme.inkSoft)
                         }
                         .padding(.vertical, 24)
                         PlaceTabs()
@@ -74,13 +74,13 @@ private struct EmptyStart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.locationUnavailable ? "Where shall we look?" : "Finding where you are")
-                .font(.serif(26, .medium))
+                .font(.serifScaled(26, .medium))
             Text(model.locationUnavailable
                  ? "Location is off for Atlas, so add a place to see its weather. You can turn location on in Settings."
                  : "Atlas starts on your location. You can also add any place in the world.")
-                .font(.system(size: 15)).foregroundStyle(Theme.inkSoft)
+                .font(.ui(15)).foregroundStyle(Theme.inkSoft)
             Button("Add a place") { model.showPlaces = true }
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ui(15, weight: .semibold))
                 .padding(.top, 4)
         }
     }
@@ -93,7 +93,7 @@ private struct Part<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Rectangle().fill(Theme.rule).frame(height: 1).padding(.bottom, 6)
-            Text(title).font(.serif(18, .semibold))
+            Text(title).font(.serifScaled(18, .semibold))
             content
         }
         .padding(.top, 22)
@@ -109,18 +109,18 @@ private struct NowHeader: View {
         let c = forecast.current
         HStack(alignment: .bottom) {
             Text(model.units.temp(c.temperature))
-                .font(.serif(66))
+                .font(.serifScaled(66))
                 .kerning(-1)
                 .padding(.bottom, -8)
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 HStack(spacing: 6) {
-                    Image(systemName: c.condition.symbol).font(.system(size: 18, weight: .light))
-                    Text(c.condition.name).font(.system(size: 16, weight: .semibold))
+                    Image(systemName: c.condition.symbol).font(.ui(18, weight: .light))
+                    Text(c.condition.name).font(.ui(16, weight: .semibold))
                 }
                 if let t = forecast.today {
                     Text("High \(model.units.temp(t.high)) Low \(model.units.temp(t.low))")
-                        .font(.system(size: 14)).foregroundStyle(Theme.inkSoft)
+                        .font(.ui(14)).foregroundStyle(Theme.inkSoft)
                 }
             }
         }
@@ -135,12 +135,12 @@ private struct PinActions: View {
         HStack(spacing: 20) {
             Button { model.keepPin() } label: {
                 Label("Add to my places", systemImage: "plus")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ui(15, weight: .semibold))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().stroke(Theme.ink, lineWidth: 1))
             }
             Button("Remove pin") { model.dropPin() }
-                .font(.system(size: 15))
+                .font(.ui(15))
                 .foregroundStyle(Theme.inkSoft)
         }
         .foregroundStyle(Theme.ink)
@@ -156,14 +156,14 @@ private struct PlaceTabs: View {
                     let on = place.id == model.selected?.id
                     Button { model.select(place) } label: {
                         (place.isPin ? Text(Image(systemName: "mappin")) + Text(" " + place.name) : Text(place.name))
-                            .font(.serif(16))
+                            .font(.serifScaled(16))
                             .foregroundStyle(on ? Theme.ink : Theme.faint)
                             .underline(on, color: Theme.ink)
                     }
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
                 Button { model.showPlaces = true } label: {
-                    Text("Edit").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.inkSoft)
+                    Text("Edit").font(.ui(14, weight: .semibold)).foregroundStyle(Theme.inkSoft)
                 }
             }
         }
@@ -190,7 +190,7 @@ private struct NowcastChart: View {
                         let y = h - h * v / maxValue
                         Path { p in p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: geo.size.width - 64, y: y)) }
                             .stroke(Theme.rule, style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                        Text(label).font(.system(size: 10.5)).foregroundStyle(Theme.faint)
+                        Text(label).font(.ui(10.5)).foregroundStyle(Theme.faint)
                             .position(x: geo.size.width - 30, y: y)
                     }
                     HStack(alignment: .bottom, spacing: 6) {
@@ -206,7 +206,7 @@ private struct NowcastChart: View {
                 }
                 if dry {
                     Text("Dry for the next three hours")
-                        .font(.serif(16)).foregroundStyle(Theme.inkSoft)
+                        .font(.serifScaled(16)).foregroundStyle(Theme.inkSoft)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -217,7 +217,7 @@ private struct NowcastChart: View {
                 ForEach([0, 4, 8], id: \.self) { i in
                     if i < slots.count {
                         Text(i == 0 ? "Now" : forecast.time(slots[i].time))
-                            .font(.system(size: 11)).foregroundStyle(Theme.faint)
+                            .font(.ui(11)).foregroundStyle(Theme.faint)
                         if i < 8 { Spacer() }
                     }
                 }
@@ -225,7 +225,7 @@ private struct NowcastChart: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(dry ? "No rain in the next three hours" : "Rain expected in the next three hours")
+        .accessibilityLabel(Spoken.nowcast(forecast))
     }
 }
 
@@ -239,16 +239,17 @@ private struct HourStrip: View {
             HStack(spacing: 4) {
                 ForEach(Array(forecast.upcomingHours().enumerated()), id: \.offset) { i, h in
                     VStack(spacing: 6) {
-                        Text(i == 0 ? "Now" : forecast.time(h.time)).font(.system(size: 12.5)).foregroundStyle(Theme.inkSoft)
+                        Text(i == 0 ? "Now" : forecast.time(h.time)).font(.ui(12.5)).foregroundStyle(Theme.inkSoft)
                         Image(systemName: h.condition.symbol)
-                            .font(.system(size: 19, weight: .light))
+                            .font(.ui(19, weight: .light))
                             .frame(height: 24)
-                        Text(model.units.temp(h.temperature)).font(.serif(18))
+                        Text(model.units.temp(h.temperature)).font(.serifScaled(18))
                         Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
-                            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                            .font(.ui(11.5, weight: .semibold)).foregroundStyle(Theme.rain)
                     }
-                    .frame(width: 48)
-                    .accessibilityElement(children: .combine)
+                    .frame(width: TypeScale.scaled(48))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Spoken.hour(h, in: forecast, units: model.units, isNow: i == 0))
                 }
             }
         }
@@ -263,6 +264,7 @@ private struct HourStrip: View {
 private struct DayList: View {
     let forecast: Forecast
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var open: Int?
 
     var body: some View {
@@ -274,20 +276,37 @@ private struct DayList: View {
                     Button {
                         withAnimation(.easeInOut(duration: 0.25)) { open = open == i ? nil : i }
                     } label: {
-                        HStack(spacing: 8) {
-                            Text(forecast.dayName(d, index: i)).font(.serif(16)).frame(width: 92, alignment: .leading)
-                            Image(systemName: d.condition.symbol).font(.system(size: 17, weight: .light)).frame(width: 24)
-                            Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
-                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.rain).frame(width: 34, alignment: .leading)
-                            Text(model.units.temp(d.low)).font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 34, alignment: .trailing)
-                            RangeBar(low: d.low, high: d.high, min: lo, max: hi)
-                            Text(model.units.temp(d.high)).font(.system(size: 14)).frame(width: 34, alignment: .trailing)
+                        let name = Text(forecast.dayName(d, index: i)).font(.serifScaled(16))
+                        let icon = Image(systemName: d.condition.symbol).font(.ui(17, weight: .light))
+                        let chance = Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
+                            .font(.ui(12, weight: .semibold)).foregroundStyle(Theme.rain)
+                        let low = Text(model.units.temp(d.low)).font(.ui(14)).foregroundStyle(Theme.faint)
+                        let high = Text(model.units.temp(d.high)).font(.ui(14))
+                        Group {
+                        if typeSize.isAccessibilitySize {
+                            // Too wide for one line: the day and its sky above, the temperatures below.
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) { name; Spacer(); icon; chance }
+                                HStack(spacing: 8) { low; RangeBar(low: d.low, high: d.high, min: lo, max: hi); high }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                name.frame(width: TypeScale.scaled(92), alignment: .leading)
+                                icon.frame(width: 24)
+                                chance.frame(width: TypeScale.scaled(34), alignment: .leading)
+                                low.frame(width: TypeScale.scaled(34), alignment: .trailing)
+                                RangeBar(low: d.low, high: d.high, min: lo, max: hi)
+                                high.frame(width: TypeScale.scaled(34), alignment: .trailing)
+                            }
+                        }
                         }
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Spoken.day(d, name: forecast.dayName(d, index: i), units: model.units))
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint(open == i ? "Hides the details" : "Shows the day hour by hour")
                     if open == i {
                         DayDetail(forecast: forecast, day: d)
@@ -316,11 +335,11 @@ private struct DayDetail: View {
                 HStack(spacing: 0) {
                     ForEach(Array(shown.prefix(8).enumerated()), id: \.offset) { _, h in
                         VStack(spacing: 5) {
-                            Text(forecast.time(h.time)).font(.system(size: 11.5)).foregroundStyle(Theme.inkSoft)
-                            Image(systemName: h.condition.symbol).font(.system(size: 16, weight: .light)).frame(height: 20)
-                            Text(model.units.temp(h.temperature)).font(.serif(15))
+                            Text(forecast.time(h.time)).font(.ui(11.5)).foregroundStyle(Theme.inkSoft)
+                            Image(systemName: h.condition.symbol).font(.ui(16, weight: .light)).frame(height: 20)
+                            Text(model.units.temp(h.temperature)).font(.serifScaled(15))
                             Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
-                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                                .font(.ui(10.5, weight: .semibold)).foregroundStyle(Theme.rain)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -330,8 +349,8 @@ private struct DayDetail: View {
             HStack(alignment: .top, spacing: 16) {
                 ForEach(facts, id: \.0) { k, v in
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(k).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
-                        Text(v).font(.serif(15))
+                        Text(k).font(.ui(11.5)).foregroundStyle(Theme.faint)
+                        Text(v).font(.serifScaled(15))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -400,8 +419,8 @@ private struct DetailGrid: View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], spacing: 0) {
             ForEach(items, id: \.0) { k, v in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(k).font(.system(size: 12.5)).foregroundStyle(Theme.faint)
-                    Text(v).font(.serif(20))
+                    Text(k).font(.ui(12.5)).foregroundStyle(Theme.faint)
+                    Text(v).font(.serifScaled(20))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
@@ -417,6 +436,7 @@ private struct DetailGrid: View {
 private struct AlmanacPanel: View {
     let forecast: Forecast
     let latitude: Double
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let now = Date()
@@ -426,15 +446,17 @@ private struct AlmanacPanel: View {
         let lit = Almanac.illumination(at: now)
         let full = Almanac.nextFullMoon(after: now), new = Almanac.nextNewMoon(after: now)
         let (soon, soonName) = full < new ? (full, "Full moon") : (new, "New moon")
-        HStack(alignment: .top, spacing: 20) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                                                  : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+        layout {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Daylight").font(.system(size: 12.5)).foregroundStyle(Theme.faint)
-                Text(Almanac.duration(hours: hours)).font(.serif(20))
+                Text("Daylight").font(.ui(12.5)).foregroundStyle(Theme.faint)
+                Text(Almanac.duration(hours: hours)).font(.serifScaled(20))
                 if let change = Almanac.change(latitude: latitude, on: today?.sunrise ?? now) {
-                    Text(change).font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                    Text(change).font(.ui(13)).foregroundStyle(Theme.inkSoft)
                 }
                 if let rise = today?.sunrise, let set = today?.sunset {
-                    Text("\(forecast.time(rise)) to \(forecast.time(set))").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                    Text("\(forecast.time(rise)) to \(forecast.time(set))").font(.ui(13)).foregroundStyle(Theme.inkSoft)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,9 +467,9 @@ private struct AlmanacPanel: View {
                     .padding(.top, 2)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(phase.rawValue).font(.serif(18))
-                    Text("\(Int((lit * 100).rounded()))% lit").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
-                    Text("\(soonName) \(forecast.weekday(soon))").font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                    Text(phase.rawValue).font(.serifScaled(18))
+                    Text("\(Int((lit * 100).rounded()))% lit").font(.ui(13)).foregroundStyle(Theme.inkSoft)
+                    Text("\(soonName) \(forecast.weekday(soon))").font(.ui(13)).foregroundStyle(Theme.inkSoft)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -511,10 +533,10 @@ private struct AirPanel: View {
             if let idx = air.index(us: us) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(idx.level).font(.serif(22, .medium))
+                        Text(idx.level).font(.serifScaled(22, .medium))
                         Spacer()
                         Text("\(us && air.usAQI != nil ? "US" : "European") index \(idx.value)")
-                            .font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                            .font(.ui(13)).foregroundStyle(Theme.inkSoft)
                     }
                     AirBar(fraction: idx.fraction)
                 }
@@ -523,22 +545,22 @@ private struct AirPanel: View {
                 HStack(alignment: .top, spacing: 16) {
                     ForEach(parts.filter { $0.1 != nil }, id: \.0) { k, v in
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(k).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
-                            Text("\(Int((v ?? 0).rounded()))").font(.serif(17))
+                            Text(k).font(.ui(11.5)).foregroundStyle(Theme.faint)
+                            Text("\(Int((v ?? 0).rounded()))").font(.serifScaled(17))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .accessibilityElement(children: .combine)
-                Text("Micrograms per cubic metre of air.").font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                Text("Micrograms per cubic metre of air.").font(.ui(11.5)).foregroundStyle(Theme.faint)
             }
             if !air.pollen.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(air.pollen) { p in
                         HStack {
-                            Text(p.kind).font(.serif(16))
+                            Text(p.kind).font(.serifScaled(16))
                             Spacer()
-                            Text(p.level).font(.system(size: 14, weight: .semibold))
+                            Text(p.level).font(.ui(14, weight: .semibold))
                                 .foregroundStyle(p.grains >= 50 ? Theme.ink : Theme.inkSoft)
                         }
                         .padding(.vertical, 7)
