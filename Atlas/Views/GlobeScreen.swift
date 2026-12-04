@@ -96,7 +96,20 @@ struct LayerPicker: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        // Side by side when there is room; on a phone the note about the data drops below the layers.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) { layers; Spacer(minLength: 12); status }
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    layers
+                    ScrollView(.horizontal) { layers }.scrollIndicators(.hidden)
+                }
+                status
+            }
+        }
+    }
+
+    private var layers: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             ForEach(GlobeLayer.allCases) { layer in
                 let on = model.layer == layer
@@ -105,15 +118,19 @@ struct LayerPicker: View {
                         .font(.serif(16))
                         .foregroundStyle(on ? Theme.ink : Theme.faint)
                         .underline(on, color: Theme.ink)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            Spacer()
-            if model.layerLoading {
-                ProgressView().controlSize(.mini)
-            } else {
-                Text(model.layerStamp).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
-            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if model.layerLoading {
+            ProgressView().controlSize(.mini).frame(height: 14)
+        } else {
+            Text(model.layerStamp).font(.system(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1).fixedSize()
         }
     }
 }
@@ -128,7 +145,7 @@ struct GlobeLabels: View {
     var body: some View {
         GeometryReader { geo in
         ZStack(alignment: .topLeading) {
-            ForEach(layout(width: geo.size.width)) { item in
+            ForEach(layout(size: geo.size)) { item in
                 Button { model.select(item.place) } label: {
                     ZStack {
                         if item.place.isPin {
@@ -163,13 +180,16 @@ struct GlobeLabels: View {
     }
 
     /// Put each label to the right of its dot, or somewhere free if that spot is taken.
-    private func layout(width: CGFloat) -> [Item] {
+    private func layout(size: CGSize) -> [Item] {
+        let width = size.width
         let selected = model.selected?.id
         let ordered = model.places.sorted { ($0.id == selected ? 0 : 1) < ($1.id == selected ? 0 : 1) }
         var boxes: [CGRect] = []
         var items: [Item] = []
         for place in ordered {
-            guard let point = model.globe.projected[place.id] else { continue }
+            // Only places whose dot is on screen; a label without its dot would point nowhere.
+            guard let point = model.globe.projected[place.id],
+                  point.x >= 0, point.x <= size.width, point.y >= 0, point.y <= size.height else { continue }
             let isSel = place.id == selected
             let temp = model.forecasts[place.id].map { " " + model.units.temp($0.current.temperature) } ?? ""
             let text = place.name + temp

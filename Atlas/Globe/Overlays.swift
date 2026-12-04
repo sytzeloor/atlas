@@ -90,7 +90,8 @@ enum Overlays {
                     var eumA: Double?
                     if let eum, abs(lon) < 72, abs(lat) < 78 {
                         let p = eum.pixel(x, y)
-                        if p.a > 0.5 { eumA = smoothstep(0.28, 0.60, (p.r + p.g + p.b) / 765) }
+                        // Taper toward the edge of the disc's useful view, so clouds thin out instead of stopping at a line.
+                        if p.a > 0.5 { eumA = smoothstep(0.28, 0.60, (p.r + p.g + p.b) / 765) * (1 - smoothstep(68, 78, abs(lat))) }
                     }
                     let eumWeight = eumA == nil ? 0 : 1 - smoothstep(60, 72, abs(lon))
                     var gibsA = 0.0
@@ -216,7 +217,8 @@ enum Overlays {
                 let c = Ramp.wind.rgb(speed)
                 // The grid stops at 80°: fade out before the meridians meet, or the pole shows a pinwheel.
                 let polar = 1 - smoothstep(70, 82, abs(lat))
-                let a = ((dark ? 0.16 : 0.10) + (dark ? 0.42 : 0.48) * smoothstep(5, 70, speed)) * polar
+                // Calm air stays clear, so the map reads through; colour gathers where the wind picks up.
+                let a = (dark ? 0.5 : 0.55) * smoothstep(10, 60, speed) * polar
                 if a > 0.004 { wash.set(x, y, c.0, c.1, c.2, alpha: a) }
             }
         }
