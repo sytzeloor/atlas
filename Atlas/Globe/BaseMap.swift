@@ -14,6 +14,11 @@ enum BaseMap {
     /// A latitude/longitude box, in degrees.
     struct Region: Equatable, Sendable {
         var south, north, west, east: Double
+        static let world = Region(south: -90, north: 90, west: -180, east: 180)
+        /// The part inside the map's edges (patches near the date line are cut there).
+        var clamped: Region {
+            Region(south: max(south, -90), north: min(north, 90), west: max(west, -180), east: min(east, 180))
+        }
     }
 
     private static let land = loadRings("land")

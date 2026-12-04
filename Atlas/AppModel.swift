@@ -19,7 +19,14 @@ final class AppModel {
     var failures: [UUID: String] = [:]
     var locationUnavailable = false
 
-    var layer: GlobeLayer = .clouds { didSet { if oldValue != layer { Task { await loadLayer() } } } }
+    var layer: GlobeLayer = .clouds {
+        didSet {
+            guard oldValue != layer else { return }
+            globe.overlayDetailRenderer = nil   // the sharp patch belongs to the old layer
+            Task { await loadLayer() }
+        }
+    }
+    @ObservationIgnored private var appliedOverlay: String?
     @ObservationIgnored private var loadingLayer: String?
     var layerLoading = false
     var layerStamp = ""
@@ -165,7 +172,7 @@ final class AppModel {
         let layer = self.layer, dark = self.dark
         let key = "\(layer)-\(dark)"
         if let cached = layerCache[key], Date().timeIntervalSince(cached.at) < layer.lifetime {
-            globe.setOverlay(cached.image); stamp(layer, cached.at); return
+            globe.setOverlay(cached.image); stamp(layer, cached.at); applied(key, cached.at); return
         }
         if loadingLayer == key { return }
         loadingLayer = key
@@ -180,9 +187,30 @@ final class AppModel {
             }
             let now = Date()
             layerCache[key] = (image, now)
-            if self.layer == layer && self.dark == dark { globe.setOverlay(image); stamp(layer, now) }
+            if self.layer == layer && self.dark == dark { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
         } catch {
             if self.layer == layer { layerStamp = "Couldn't load \(layer.title.lowercased())" }
+        }
+    }
+
+    /// A new world overlay is showing: point close zoom at matching sharp data, fetched again for this moment.
+    private func applied(_ key: String, _ at: Date) {
+        let id = "\(key)@\(at.timeIntervalSince1970)"
+        guard id != appliedOverlay else { return }
+        appliedOverlay = id
+        let layer = self.layer, dark = self.dark, size = Overlays.patchSize
+        switch layer {
+        case .clouds:
+            globe.overlayDetailRenderer = { region in try? await Overlays.clouds(dark: dark, region: region, size: size) }
+        case .rain:
+            // Rain comes in 0.1° cells: fetch at that grid and let the GPU smooth between cells, instead of hard squares.
+            globe.overlayDetailRenderer = { region in
+                let w = min(max(Int((region.east - region.west) / 0.1), 32), size.0)
+                let h = min(max(Int((region.north - region.south) / 0.1), 32), size.1)
+                return try? await Overlays.rain(dark: dark, region: region, size: (w, h))
+            }
+        case .temperature:
+            globe.overlayDetailRenderer = nil   // a smooth field; the world layer is sharp enough
         }
     }
 

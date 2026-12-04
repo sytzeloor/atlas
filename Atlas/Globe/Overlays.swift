@@ -31,12 +31,12 @@ enum GlobeLayer: String, CaseIterable, Identifiable {
 enum Overlays {
     static let width = 2048, height = 1024
 
-    private static func wms(_ base: String, layers: String, size: (Int, Int)) -> URL {
+    private static func wms(_ base: String, layers: String, size: (Int, Int), region r: BaseMap.Region = .world) -> URL {
         var c = URLComponents(string: base)!
         c.queryItems = [
             .init(name: "SERVICE", value: "WMS"), .init(name: "REQUEST", value: "GetMap"), .init(name: "VERSION", value: "1.1.1"),
             .init(name: "LAYERS", value: layers), .init(name: "STYLES", value: ""), .init(name: "SRS", value: "EPSG:4326"),
-            .init(name: "BBOX", value: "-180,-90,180,90"), .init(name: "WIDTH", value: "\(size.0)"), .init(name: "HEIGHT", value: "\(size.1)"),
+            .init(name: "BBOX", value: "\(r.west),\(r.south),\(r.east),\(r.north)"), .init(name: "WIDTH", value: "\(size.0)"), .init(name: "HEIGHT", value: "\(size.1)"),
             .init(name: "FORMAT", value: "image/png"), .init(name: "TRANSPARENT", value: "TRUE"),
         ]
         return c.url!
@@ -61,20 +61,23 @@ enum Overlays {
 
     // MARK: Clouds
 
-    static func clouds(dark: Bool = false) async throws -> CGImage {
-        let width = Self.width, height = Self.height
-        let size = (width, height)
+    /// Pixel size for a close-zoom patch: about 2 km per pixel at the closest zoom, the satellites' own resolution.
+    static let patchSize = (1024, 1024)
+
+    /// Clouds for the whole world, or for one region at close zoom.
+    static func clouds(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height)) async throws -> CGImage {
+        let (width, height) = size
         async let gibsData = fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
                                        layers: "GOES-East_ABI_Band13_Clean_Infrared,GOES-West_ABI_Band13_Clean_Infrared,Himawari_AHI_Band13_Clean_Infrared",
-                                       size: size))
-        async let eumData = fetch(wms("https://view.eumetsat.int/geoserver/wms", layers: "msg_fes:ir108", size: size))
+                                       size: size, region: region))
+        async let eumData = fetch(wms("https://view.eumetsat.int/geoserver/wms", layers: "msg_fes:ir108", size: size, region: region))
         let g = try await gibsData
         let e = try? await eumData   // Europe and Africa are optional; the rest still works without them.
 
         return try await Task.detached(priority: .userInitiated) {
-            guard let gibs = Raster(data: g, width: width, height: height) else { throw OpenMeteo.Failure.badResponse }
-            let eum = e.flatMap { Raster(data: $0, width: width, height: height) }
-            var out = Raster(width: width, height: height)
+            guard let gibs = Raster(data: g, width: width, height: height, region: region) else { throw OpenMeteo.Failure.badResponse }
+            let eum = e.flatMap { Raster(data: $0, width: width, height: height, region: region) }
+            var out = Raster(width: width, height: height, region: region)
             for y in 0..<height {
                 let lat = out.latitude(y)
                 // Cold ground near the poles looks like cloud in infrared; fade it.
@@ -128,13 +131,14 @@ enum Overlays {
 
     // MARK: Rain
 
-    static func rain(dark: Bool = false) async throws -> CGImage {
-        let width = Self.width, height = Self.height
+    /// Rain for the whole world, or for one region at close zoom.
+    static func rain(dark: Bool = false, region: BaseMap.Region = .world, size: (Int, Int) = (width, height)) async throws -> CGImage {
+        let (width, height) = size
         let data = try await fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
-                                       layers: "IMERG_Precipitation_Rate_30min", size: (width, height)))
+                                       layers: "IMERG_Precipitation_Rate_30min", size: size, region: region))
         return try await Task.detached(priority: .userInitiated) {
-            guard let src = Raster(data: data, width: width, height: height) else { throw OpenMeteo.Failure.badResponse }
-            var out = Raster(width: width, height: height)
+            guard let src = Raster(data: data, width: width, height: height, region: region) else { throw OpenMeteo.Failure.badResponse }
+            var out = Raster(width: width, height: height, region: region)
             for y in 0..<height {
                 for x in 0..<width {
                     let p = src.pixel(x, y)

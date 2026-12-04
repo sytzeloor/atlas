@@ -6,17 +6,19 @@ import UIKit
 struct Raster {
     let width: Int
     let height: Int
+    /// The area the buffer covers; the whole world unless it is a close-zoom patch.
+    let region: BaseMap.Region
     var pixels: [UInt8]
 
-    init(width: Int, height: Int) {
-        self.width = width; self.height = height
+    init(width: Int, height: Int, region: BaseMap.Region = .world) {
+        self.width = width; self.height = height; self.region = region
         pixels = [UInt8](repeating: 0, count: width * height * 4)
     }
 
     /// Decode an image and resample it to the given size.
-    init?(data: Data, width: Int, height: Int) {
+    init?(data: Data, width: Int, height: Int, region: BaseMap.Region = .world) {
         guard let image = UIImage(data: data)?.cgImage else { return nil }
-        self.init(width: width, height: height)
+        self.init(width: width, height: height, region: region)
         let ok: Bool = pixels.withUnsafeMutableBytes { buf in
             guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -53,6 +55,10 @@ struct Raster {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    @inline(__always) func latitude(_ y: Int) -> Double { 90 - (Double(y) + 0.5) / Double(height) * 180 }
-    @inline(__always) func longitude(_ x: Int) -> Double { (Double(x) + 0.5) / Double(width) * 360 - 180 }
+    @inline(__always) func latitude(_ y: Int) -> Double {
+        region.north - (Double(y) + 0.5) / Double(height) * (region.north - region.south)
+    }
+    @inline(__always) func longitude(_ x: Int) -> Double {
+        region.west + (Double(x) + 0.5) / Double(width) * (region.east - region.west)
+    }
 }

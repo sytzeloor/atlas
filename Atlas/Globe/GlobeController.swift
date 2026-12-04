@@ -22,13 +22,22 @@ final class GlobeController: NSObject {
     @ObservationIgnored let view = SCNView(frame: .zero)
     @ObservationIgnored var markers: [Marker] = []
     /// Draws a sharp base map for a region when zoomed in. Set by the app model.
-    @ObservationIgnored var detailRenderer: ((BaseMap.Region) async -> CGImage?)?
+    var detailRenderer: ((BaseMap.Region) async -> CGImage?)? {
+        get { mapPatch.render } set { mapPatch.render = newValue }
+    }
+    /// Fetches sharp clouds or rain for a region when zoomed in; nil for layers without close-up detail.
+    var overlayDetailRenderer: ((BaseMap.Region) async -> CGImage?)? {
+        get { weatherPatch.render } set { weatherPatch.render = newValue; weatherPatch.invalidate() }
+    }
 
     @ObservationIgnored private let scene = SCNScene()
     @ObservationIgnored private let globe = SCNNode()
     @ObservationIgnored private let earth: SCNNode
-    @ObservationIgnored private let detail: SCNNode
     @ObservationIgnored private let overlay: SCNNode
+    /// Holds the world overlay, so close zoom can hide it while a sharp patch stands in.
+    @ObservationIgnored private let overlayHolder = SCNNode()
+    @ObservationIgnored private let mapPatch: Patch
+    @ObservationIgnored private let weatherPatch: Patch
     @ObservationIgnored private let cameraNode = SCNNode()
     @ObservationIgnored private var link: CADisplayLink?
 
@@ -49,10 +58,6 @@ final class GlobeController: NSObject {
     }
     @ObservationIgnored private var flight: Flight?
 
-    // Close-zoom map patch.
-    @ObservationIgnored private var detailRegion: BaseMap.Region?
-    @ObservationIgnored private var detailPending = false
-    @ObservationIgnored private var detailGeneration = 0
     @ObservationIgnored private var stillFor: CFTimeInterval = 0
     private static let detailBelow: Float = 2.5
 
@@ -67,20 +72,26 @@ final class GlobeController: NSObject {
         sphere.materials = [m]
         earth = SCNNode(geometry: sphere)
 
-        detail = SCNNode(geometry: Self.shell(radius: 1.002, border: true))
-        detail.renderingOrder = 1
-        detail.opacity = 0
+        let mapNode = SCNNode(geometry: Self.shell(radius: 1.002, border: true))
+        mapNode.renderingOrder = 1
+        mapPatch = Patch(node: mapNode)
 
         overlay = SCNNode(geometry: Self.shell(radius: 1.006, border: false))
         overlay.renderingOrder = 2
+
+        let weatherNode = SCNNode(geometry: Self.shell(radius: 1.007, border: true))
+        weatherNode.renderingOrder = 3
+        weatherPatch = Patch(node: weatherNode)
 
         super.init()
 
         // SCNSphere's texture mapping already puts the prime meridian on +Z, matching `position(_:_:)`.
 
         globe.addChildNode(earth)
-        globe.addChildNode(detail)
-        globe.addChildNode(overlay)
+        globe.addChildNode(mapPatch.node)
+        overlayHolder.addChildNode(overlay)
+        globe.addChildNode(overlayHolder)
+        globe.addChildNode(weatherPatch.node)
         scene.rootNode.addChildNode(globe)
 
         let camera = SCNCamera()
@@ -172,12 +183,10 @@ final class GlobeController: NSObject {
     }
 
     /// Drop the close-zoom patch (for example after switching light and dark); it is redrawn when needed.
-    func invalidateDetail() {
-        detailGeneration += 1
-        detailRegion = nil
-        detailPending = false
-        detail.opacity = 0
-    }
+    func invalidateDetail() { mapPatch.invalidate() }
+
+    /// Drop the sharp clouds or rain (new data, or another layer); they are fetched again when needed.
+    func invalidateOverlayDetail() { weatherPatch.invalidate() }
 
     /// Turn the globe to a place. Keeps the current zoom unless `distance` is given.
     func flyTo(latitude: Double, longitude: Double, distance: Float? = nil, animated: Bool = true) {
@@ -213,7 +222,7 @@ final class GlobeController: NSObject {
 
     private static func radians(_ d: Double) -> Float { Float(d * .pi / 180) }
     private static func clampDistance(_ d: Float) -> Float { min(max(d, closestDistance), farthestDistance) }
-    private static func wrap(_ lon: Double) -> Double {
+    fileprivate static func wrap(_ lon: Double) -> Double {
         var l = lon.truncatingRemainder(dividingBy: 360)
         if l >= 180 { l -= 360 } else if l < -180 { l += 360 }
         return l
@@ -389,25 +398,33 @@ final class GlobeController: NSObject {
 
     // MARK: Close-zoom detail
 
-    /// Once the globe settles while zoomed in, draw a sharp map for the area in view
-    /// and lay it over the (much coarser) whole-world texture.
+    /// Once the globe settles while zoomed in, draw a sharp map and fetch sharp weather for the
+    /// area in view, and lay them over the (much coarser) whole-world textures.
     private func updateDetail(dt: CFTimeInterval) {
         let moving = flight != nil || panning || pinching || abs(velocity.x) + abs(velocity.y) > 0.5
         stillFor = moving ? 0 : stillFor + dt
 
-        if distance < Self.detailBelow, stillFor > 0.15, !detailPending, detailRenderer != nil {
+        let close = distance < Self.detailBelow
+        if close, stillFor > 0.15 {
             if flight == nil && !panning { syncCenterFromOrientation() }
             let want = wantedRegion()
-            if needsNewDetail(want) { requestDetail(want) }
+            for patch in [mapPatch, weatherPatch] where patch.needsNew(want) { patch.request(want) }
         }
 
-        let target: Double = distance < Self.detailBelow + 0.2 && detailRegion != nil ? 1 : 0
-        let o = detail.opacity
-        if abs(o - target) > 0.001 {
-            SCNTransaction.begin(); SCNTransaction.disableActions = true
-            detail.opacity = o + (target - o) * min(1, dt * 7)
-            SCNTransaction.commit()
-        }
+        let shown = distance < Self.detailBelow + 0.2
+        let k = min(1, dt * 7)
+        fade(mapPatch.node, to: shown && mapPatch.region != nil ? 1 : 0, k)
+        let sharpWeather = shown && weatherPatch.region != nil
+        fade(weatherPatch.node, to: sharpWeather ? 1 : 0, k)
+        fade(overlayHolder, to: sharpWeather ? 0 : 1, k)
+    }
+
+    private func fade(_ node: SCNNode, to target: CGFloat, _ k: Double) {
+        let o = node.opacity
+        guard abs(o - target) > 0.001 else { return }
+        SCNTransaction.begin(); SCNTransaction.disableActions = true
+        node.opacity = abs(o - target) < 0.01 ? target : o + (target - o) * k
+        SCNTransaction.commit()
     }
 
     private func wantedRegion() -> BaseMap.Region {
@@ -417,47 +434,71 @@ final class GlobeController: NSObject {
         let latHalf = min(max(halfSpan, 1.5), 40)
         let lat = latitude, lon = Self.wrap(longitude)
         let lonHalf = min(latHalf / max(cos(lat * .pi / 180), 0.25), 90)
+        // Clamped at the date line, so what is drawn and where it is laid down always agree.
         return BaseMap.Region(south: max(lat - latHalf, -89.9), north: min(lat + latHalf, 89.9),
-                              west: lon - lonHalf, east: lon + lonHalf)
+                              west: lon - lonHalf, east: lon + lonHalf).clamped
     }
 
-    private func needsNewDetail(_ want: BaseMap.Region) -> Bool {
-        guard let cur = detailRegion else { return true }
-        let latSpan = cur.north - cur.south, wantSpan = want.north - want.south
-        if latSpan > wantSpan * 1.8 || latSpan < wantSpan * 0.8 { return true }   // zoomed in or out since
-        let midLat = (want.north + want.south) / 2, midLon = (want.west + want.east) / 2
-        let lonSpan = cur.east - cur.west
-        let inLat = abs(midLat - (cur.north + cur.south) / 2) < latSpan * 0.22
-        let inLon = abs(Self.wrap(midLon - (cur.east + cur.west) / 2)) < lonSpan * 0.22
-        return !(inLat && inLon)
-    }
+    /// One sharp texture for part of the globe, laid on its own transparent shell.
+    @MainActor private final class Patch {
+        let node: SCNNode
+        var render: ((BaseMap.Region) async -> CGImage?)?
+        private(set) var region: BaseMap.Region?
+        private var pending = false
+        private var generation = 0
+        private var lastTry: (region: BaseMap.Region, at: Date)?
 
-    private func requestDetail(_ region: BaseMap.Region) {
-        guard let render = detailRenderer else { return }
-        detailPending = true
-        let generation = detailGeneration
-        Task { [weak self] in
-            let image = await render(region)
-            guard let self, generation == self.detailGeneration else { return }
-            self.detailPending = false
-            guard let image else { return }
-            self.setDetail(image, region)
+        init(node: SCNNode) { self.node = node; node.opacity = 0 }
+
+        func invalidate() {
+            generation += 1
+            region = nil; pending = false; lastTry = nil
         }
-    }
 
-    private func setDetail(_ image: CGImage, _ r: BaseMap.Region) {
-        // Map the sphere's texture coordinates (u: longitude, v: latitude from the north) onto the patch.
-        let u0 = (r.west + 180) / 360, uw = (r.east - r.west) / 360
-        let v0 = (90 - r.north) / 180, vh = (r.north - r.south) / 180
-        var m = SCNMatrix4Identity
-        m.m11 = Float(1 / uw); m.m22 = Float(1 / vh)
-        m.m41 = Float(-u0 / uw); m.m42 = Float(-v0 / vh)
-        guard let material = detail.geometry?.firstMaterial else { return }
-        SCNTransaction.begin(); SCNTransaction.disableActions = true
-        material.diffuse.contents = image
-        material.diffuse.contentsTransform = m
-        SCNTransaction.commit()
-        detailRegion = r
+        /// True when the wanted area has moved away from (or zoomed past) what this patch covers.
+        func needsNew(_ want: BaseMap.Region) -> Bool {
+            guard render != nil, !pending else { return false }
+            if let t = lastTry, region == nil, Date().timeIntervalSince(t.at) < 15, !differs(t.region, want) { return false }
+            guard let cur = region else { return true }
+            return differs(cur, want)
+        }
+
+        private func differs(_ cur: BaseMap.Region, _ want: BaseMap.Region) -> Bool {
+            let latSpan = cur.north - cur.south, wantSpan = want.north - want.south
+            if latSpan > wantSpan * 1.8 || latSpan < wantSpan * 0.8 { return true }   // zoomed in or out since
+            let lonSpan = cur.east - cur.west
+            let dLat = (want.north + want.south) / 2 - (cur.north + cur.south) / 2
+            let dLon = GlobeController.wrap((want.west + want.east) / 2 - (cur.east + cur.west) / 2)
+            return abs(dLat) > latSpan * 0.22 || abs(dLon) > lonSpan * 0.22
+        }
+
+        func request(_ want: BaseMap.Region) {
+            guard let render else { return }
+            pending = true
+            lastTry = (want, Date())
+            let generation = self.generation
+            Task { [weak self] in
+                let image = await render(want)
+                guard let self, generation == self.generation else { return }
+                self.pending = false
+                if let image { self.show(image, want) }
+            }
+        }
+
+        private func show(_ image: CGImage, _ r: BaseMap.Region) {
+            // Map the sphere's texture coordinates (u: longitude, v: latitude from the north) onto the patch.
+            let u0 = (r.west + 180) / 360, uw = (r.east - r.west) / 360
+            let v0 = (90 - r.north) / 180, vh = (r.north - r.south) / 180
+            var m = SCNMatrix4Identity
+            m.m11 = Float(1 / uw); m.m22 = Float(1 / vh)
+            m.m41 = Float(-u0 / uw); m.m42 = Float(-v0 / vh)
+            guard let material = node.geometry?.firstMaterial else { return }
+            SCNTransaction.begin(); SCNTransaction.disableActions = true
+            material.diffuse.contents = image
+            material.diffuse.contentsTransform = m
+            SCNTransaction.commit()
+            region = r
+        }
     }
 }
 
