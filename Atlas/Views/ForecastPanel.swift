@@ -23,7 +23,10 @@ struct ForecastPanel: View {
                         Part("Next 24 hours") { HourStrip(forecast: f) }
                         Part("Ten days") { DayList(forecast: f) }
                         Part("Today in detail") { DetailGrid(forecast: f) }
-                        Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG.")
+                        if let air = model.air[place.id], air.index(us: false) != nil || !air.pollen.isEmpty {
+                            Part(air.pollen.isEmpty ? "Air" : "Air and pollen") { AirPanel(air: air) }
+                        }
+                        Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Air quality from CAMS via Open-Meteo. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Theme.faint)
                             .padding(.top, 22)
@@ -253,25 +256,101 @@ private struct HourStrip: View {
 private struct DayList: View {
     let forecast: Forecast
     @Environment(AppModel.self) private var model
+    @State private var open: Int?
+
     var body: some View {
         let days = forecast.days
         let lo = days.map(\.low).min() ?? 0, hi = days.map(\.high).max() ?? 1
         VStack(spacing: 0) {
             ForEach(Array(days.enumerated()), id: \.offset) { i, d in
-                HStack(spacing: 8) {
-                    Text(forecast.dayName(d, index: i)).font(.serif(16)).frame(width: 92, alignment: .leading)
-                    Image(systemName: d.condition.symbol).font(.system(size: 17, weight: .light)).frame(width: 24)
-                    Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.rain).frame(width: 34, alignment: .leading)
-                    Text(model.units.temp(d.low)).font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 30, alignment: .trailing)
-                    RangeBar(low: d.low, high: d.high, min: lo, max: hi)
-                    Text(model.units.temp(d.high)).font(.system(size: 14)).frame(width: 30, alignment: .trailing)
+                VStack(spacing: 0) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) { open = open == i ? nil : i }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(forecast.dayName(d, index: i)).font(.serif(16)).frame(width: 92, alignment: .leading)
+                            Image(systemName: d.condition.symbol).font(.system(size: 17, weight: .light)).frame(width: 24)
+                            Text(d.precipitationProbability >= 20 ? "\(d.precipitationProbability)%" : "")
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.rain).frame(width: 34, alignment: .leading)
+                            Text(model.units.temp(d.low)).font(.system(size: 14)).foregroundStyle(Theme.faint).frame(width: 34, alignment: .trailing)
+                            RangeBar(low: d.low, high: d.high, min: lo, max: hi)
+                            Text(model.units.temp(d.high)).font(.system(size: 14)).frame(width: 34, alignment: .trailing)
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint(open == i ? "Hides the details" : "Shows the day hour by hour")
+                    if open == i {
+                        DayDetail(forecast: forecast, day: d)
+                            .padding(.bottom, 12)
+                            .transition(.opacity)
+                    }
                 }
-                .padding(.vertical, 8)
                 .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Theme.track).frame(height: 1) } }
-                .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// One day opened up: its hours, and rain, wind and sun in figures.
+private struct DayDetail: View {
+    let forecast: Forecast
+    let day: Forecast.Day
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        // Every third hour keeps the row calm; past hours of today are left out.
+        let hours = forecast.hours(on: day).filter { $0.time > Date().addingTimeInterval(-3600) }
+        let shown = hours.enumerated().filter { $0.offset % 3 == 0 }.map(\.element)
+        VStack(alignment: .leading, spacing: 12) {
+            if !shown.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(shown.prefix(8).enumerated()), id: \.offset) { _, h in
+                        VStack(spacing: 5) {
+                            Text(forecast.time(h.time)).font(.system(size: 11.5)).foregroundStyle(Theme.inkSoft)
+                            Image(systemName: h.condition.symbol).font(.system(size: 16, weight: .light)).frame(height: 20)
+                            Text(model.units.temp(h.temperature)).font(.serif(15))
+                            Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
+                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            let facts = Self.facts(day, forecast: forecast, units: model.units)
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(facts, id: \.0) { k, v in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(k).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                        Text(v).font(.serif(15))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .padding(.top, 4)
+    }
+
+    static func facts(_ d: Forecast.Day, forecast: Forecast, units: Units) -> [(String, String)] {
+        var out: [(String, String)] = []
+        out.append(("Rain", d.precipitationSum.map { $0 < 0.05 ? "None" : units.rainAmount($0) } ?? "–"))
+        if let w = d.windMax {
+            out.append(("Wind up to", units.windSpeed(w) + (d.windDirection.map { " " + Compass.point($0) } ?? "")))
+        }
+        out.append(("Sun", [d.sunrise, d.sunset].compactMap { $0.map(forecast.time) }.joined(separator: "–")))
+        if let uv = d.uvMax { out.append(("UV", "\(Int(uv.rounded()))")) }
+        return out
+    }
+}
+
+enum Compass {
+    /// "N", "NE", … for a direction the wind comes from, in degrees.
+    static func point(_ degrees: Double) -> String {
+        let d = (degrees.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int((d + 22.5) / 45) % 8]
     }
 }
 
@@ -300,7 +379,7 @@ private struct DetailGrid: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let c = forecast.current, today = forecast.today
-        let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int(((c.windDirection + 22.5).truncatingRemainder(dividingBy: 360)) / 45) % 8]
+        let compass = Compass.point(c.windDirection)
         let items: [(String, String)] = [
             ("Feels like", model.units.temp(c.apparentTemperature)),
             ("Wind", "\(model.units.windSpeed(c.windSpeed)) \(compass)"),
@@ -323,5 +402,79 @@ private struct DetailGrid: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+// MARK: Air
+
+private struct AirPanel: View {
+    let air: AirQuality
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let us = model.units.temperature == .fahrenheit
+        VStack(alignment: .leading, spacing: 14) {
+            if let idx = air.index(us: us) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(idx.level).font(.serif(22, .medium))
+                        Spacer()
+                        Text("\(us && air.usAQI != nil ? "US" : "European") index \(idx.value)")
+                            .font(.system(size: 13)).foregroundStyle(Theme.inkSoft)
+                    }
+                    AirBar(fraction: idx.fraction)
+                }
+                .accessibilityElement(children: .combine)
+                let parts: [(String, Double?)] = [("PM2.5", air.pm25), ("PM10", air.pm10), ("Ozone", air.ozone), ("NO\u{2082}", air.nitrogenDioxide)]
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(parts.filter { $0.1 != nil }, id: \.0) { k, v in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(k).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                            Text("\(Int((v ?? 0).rounded()))").font(.serif(17))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Text("Micrograms per cubic metre of air.").font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+            }
+            if !air.pollen.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(air.pollen) { p in
+                        HStack {
+                            Text(p.kind).font(.serif(16))
+                            Spacer()
+                            Text(p.level).font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(p.grains >= 50 ? Theme.ink : Theme.inkSoft)
+                        }
+                        .padding(.vertical, 7)
+                        .overlay(alignment: .top) { Rectangle().fill(Theme.track).frame(height: 1) }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Good to bad, from sage green to deep plum, with a mark where the air is now.
+private struct AirBar: View {
+    let fraction: Double
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(LinearGradient(colors: [
+                    Color(red: 0.55, green: 0.72, blue: 0.55), Color(red: 0.86, green: 0.80, blue: 0.42),
+                    Color(red: 0.88, green: 0.58, blue: 0.36), Color(red: 0.78, green: 0.32, blue: 0.32),
+                    Color(red: 0.48, green: 0.24, blue: 0.42),
+                ], startPoint: .leading, endPoint: .trailing))
+                .frame(height: 5)
+                Circle().fill(Theme.paper).frame(width: 13, height: 13)
+                    .overlay(Circle().stroke(Theme.ink, lineWidth: 2))
+                    .offset(x: max(0, min(geo.size.width - 13, fraction * geo.size.width - 6.5)))
+            }
+            .frame(height: 13)
+        }
+        .frame(height: 13)
     }
 }

@@ -18,8 +18,7 @@ enum OpenMeteo {
             .init(name: "minutely_15", value: "precipitation"),
             .init(name: "forecast_minutely_15", value: "12"),
             .init(name: "hourly", value: "temperature_2m,weather_code,precipitation_probability,is_day"),
-            .init(name: "forecast_hours", value: "25"),
-            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max"),
+            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant"),
             .init(name: "forecast_days", value: "10"),
             .init(name: "timezone", value: "auto"),
         ]
@@ -57,10 +56,10 @@ enum OpenMeteo {
         }
 
         let h = r.hourly
-        var hours: [Forecast.Hour] = []
+        var timeline: [Forecast.Hour] = []
         for (i, t) in h.time.enumerated() {
             guard let d = stamp.date(from: t), let temp = h.temperature_2m[safe: i] ?? nil else { continue }
-            hours.append(.init(time: d, temperature: temp,
+            timeline.append(.init(time: d, temperature: temp,
                                condition: WeatherCondition(code: (h.weather_code[safe: i] ?? nil) ?? 3, isDay: ((h.is_day[safe: i] ?? nil) ?? 1) == 1),
                                precipitationProbability: (h.precipitation_probability[safe: i] ?? nil) ?? 0))
         }
@@ -76,10 +75,17 @@ enum OpenMeteo {
                               precipitationProbability: (dd.precipitation_probability_max[safe: i] ?? nil) ?? 0,
                               sunrise: dd.sunrise[safe: i].flatMap { stamp.date(from: $0) },
                               sunset: dd.sunset[safe: i].flatMap { stamp.date(from: $0) },
-                              uvMax: dd.uv_index_max[safe: i] ?? nil))
+                              uvMax: dd.uv_index_max[safe: i] ?? nil,
+                              precipitationSum: dd.precipitation_sum?[safe: i] ?? nil,
+                              windMax: dd.wind_speed_10m_max?[safe: i] ?? nil,
+                              windDirection: dd.wind_direction_10m_dominant?[safe: i] ?? nil))
         }
 
-        return (Forecast(fetchedAt: fetchedAt, timeZone: tz, current: current, nowcast: nowcast, hours: hours, days: days), r.timezone)
+        // The strip starts at the current hour and runs a day ahead.
+        let now = cur.time.flatMap { stamp.date(from: $0) }
+        let hours = Array(timeline.filter { now == nil || $0.time > now!.addingTimeInterval(-3600) }.prefix(25))
+
+        return (Forecast(fetchedAt: fetchedAt, timeZone: tz, current: current, nowcast: nowcast, hours: hours, days: days, timeline: timeline), r.timezone)
     }
 
     private struct Response: Decodable {
@@ -91,6 +97,7 @@ enum OpenMeteo {
         let daily: Daily
 
         struct Current: Decodable {
+            let time: String?
             let temperature_2m: Double
             let apparent_temperature: Double
             let relative_humidity_2m: Double
@@ -119,6 +126,9 @@ enum OpenMeteo {
             let sunrise: [String]
             let sunset: [String]
             let uv_index_max: [Double?]
+            let precipitation_sum: [Double?]?
+            let wind_speed_10m_max: [Double?]?
+            let wind_direction_10m_dominant: [Double?]?
         }
     }
 

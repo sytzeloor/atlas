@@ -23,6 +23,9 @@ struct Forecast {
         let sunrise: Date?
         let sunset: Date?
         let uvMax: Double?
+        var precipitationSum: Double? = nil
+        var windMax: Double? = nil
+        var windDirection: Double? = nil
     }
 
     let fetchedAt: Date
@@ -31,8 +34,16 @@ struct Forecast {
     let nowcast: [Slot]
     let hours: [Hour]
     let days: [Day]
+    /// Every hour of the ten days, for opening up a single day.
+    var timeline: [Hour] = []
 
     var today: Day? { days.first }
+
+    /// The hours of one day, in the forecast's own time zone.
+    func hours(on day: Day) -> [Hour] {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
+        return timeline.filter { cal.isDate($0.time, inSameDayAs: day.date) }
+    }
 
     // MARK: Formatting
 

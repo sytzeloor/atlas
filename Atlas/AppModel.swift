@@ -19,6 +19,8 @@ final class AppModel {
 
     var forecasts: [UUID: Forecast] = [:]
     var failures: [UUID: String] = [:]
+    /// Air quality and pollen, when the service has it for a place.
+    var air: [UUID: AirQuality] = [:]
     var locationUnavailable = false
 
     var layer: GlobeLayer = .clouds {
@@ -196,11 +198,13 @@ final class AppModel {
     /// Keep the pinned spot as one of the user's places.
     func keepPin() {
         guard var place = pinned else { return }
-        let forecast = forecasts[Place.pinID]
+        let forecast = forecasts[Place.pinID], airNow = air[Place.pinID]
         pinned = nil
         forecasts[Place.pinID] = nil
+        air[Place.pinID] = nil
         place.id = UUID()
         if let forecast { forecasts[place.id] = forecast }
+        if let airNow { air[place.id] = airNow }
         add(place)
     }
 
@@ -208,6 +212,7 @@ final class AppModel {
         pinned = nil
         forecasts[Place.pinID] = nil
         failures[Place.pinID] = nil
+        air[Place.pinID] = nil
         if selectedID == Place.pinID, let first = places.first { select(first) } else if selectedID == Place.pinID { selectedID = nil }
     }
 
@@ -227,6 +232,13 @@ final class AppModel {
 
     func refresh(_ place: Place, force: Bool = false) async {
         if !force, let f = forecasts[place.id], Date().timeIntervalSince(f.fetchedAt) < 15 * 60 { return }
+        // Air quality is a bonus: fetched alongside, never holding up the forecast.
+        Task { [weak self] in
+            guard let a = try? await AirQualityService.fetch(latitude: place.latitude, longitude: place.longitude),
+                  let self, self.places.contains(where: { $0.id == place.id && $0.latitude == place.latitude && $0.longitude == place.longitude })
+            else { return }
+            self.air[place.id] = a
+        }
         do {
             let (forecast, tzID) = try await OpenMeteo.forecast(latitude: place.latitude, longitude: place.longitude)
             forecasts[place.id] = forecast
