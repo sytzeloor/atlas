@@ -47,6 +47,8 @@ struct GlobeScreen: View {
                     Group {
                         if place.isCurrentLocation {
                             Label("My location", systemImage: "location.fill").labelStyle(SmallIconLabel())
+                        } else if place.isPin {
+                            Label(place.region ?? "Dropped pin", systemImage: "mappin").labelStyle(SmallIconLabel())
                         } else if let tz = model.forecasts[place.id]?.timeZone ?? place.timeZone {
                             TimelineView(.everyMinute) { ctx in
                                 Text("\(Self.clock(ctx.date, tz)) local time")
@@ -121,6 +123,7 @@ struct GlobeLabels: View {
     @Environment(AppModel.self) private var model
 
     private struct Item: Identifiable { let id: UUID; let place: Place; let point: CGPoint; let offset: CGSize; let selected: Bool; let text: String }
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { geo in
@@ -128,8 +131,17 @@ struct GlobeLabels: View {
             ForEach(layout(width: geo.size.width)) { item in
                 Button { model.select(item.place) } label: {
                     ZStack {
-                        Circle().fill(Theme.ink).frame(width: item.selected ? 9 : 6, height: item.selected ? 9 : 6)
-                        if item.selected { Circle().stroke(Theme.ink, lineWidth: 1).frame(width: 18, height: 18) }
+                        if item.place.isPin {
+                            // A dropped pin: a hollow mark, unlike the solid dots of saved places.
+                            Image(systemName: "mappin")
+                                .font(.system(size: item.selected ? 17 : 14, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                                .shadow(color: Theme.paper, radius: 1.5)
+                                .offset(y: -7)
+                        } else {
+                            Circle().fill(Theme.ink).frame(width: item.selected ? 9 : 6, height: item.selected ? 9 : 6)
+                            if item.selected { Circle().stroke(Theme.ink, lineWidth: 1).frame(width: 18, height: 18) }
+                        }
                     }
                     .frame(width: 24, height: 24)
                     .overlay(alignment: .center) {

@@ -53,6 +53,16 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         Task { await name(location) }
     }
 
+    /// A name for any spot: the town, or the sea it lies in. Nil when nothing is known there.
+    nonisolated static func describe(latitude: Double, longitude: Double) async -> (name: String, region: String?)? {
+        let location = CLLocation(latitude: latitude, longitude: longitude)
+        guard let mark = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        let name = mark.locality ?? mark.subAdministrativeArea ?? mark.ocean ?? mark.inlandWater ?? mark.administrativeArea ?? mark.country
+        guard let name else { return nil }
+        let region = [mark.administrativeArea, mark.country].compactMap { $0 }.first { $0 != name }
+        return (name, region)
+    }
+
     private func name(_ location: CLLocation) async {
         var name = "My location", region: String?
         if let mark = try? await CLGeocoder().reverseGeocodeLocation(location).first {

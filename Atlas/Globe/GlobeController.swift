@@ -21,6 +21,8 @@ final class GlobeController: NSObject {
 
     @ObservationIgnored let view = SCNView(frame: .zero)
     @ObservationIgnored var markers: [Marker] = []
+    /// Called with the coordinate of a single tap on the globe.
+    @ObservationIgnored var onTap: ((Double, Double) -> Void)?
     /// Draws a sharp base map for a region when zoomed in. Set by the app model.
     var detailRenderer: ((BaseMap.Region) async -> CGImage?)? {
         get { mapPatch.render } set { mapPatch.render = newValue }
@@ -123,6 +125,9 @@ final class GlobeController: NSObject {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         view.addGestureRecognizer(doubleTap)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(singleTap(_:)))
+        tap.require(toFail: doubleTap)
+        view.addGestureRecognizer(tap)
         let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTap(_:)))
         twoFingerTap.numberOfTouchesRequired = 2
         view.addGestureRecognizer(twoFingerTap)
@@ -335,6 +340,11 @@ final class GlobeController: NSObject {
     @objc private func doubleTap(_ g: UITapGestureRecognizer) {
         guard let c = coordinate(at: g.location(in: view)) else { return }
         flyTo(latitude: c.lat, longitude: c.lon, distance: 1 + (distance - 1) / 2.6)
+    }
+
+    @objc private func singleTap(_ g: UITapGestureRecognizer) {
+        guard let c = coordinate(at: g.location(in: view)) else { return }
+        onTap?(c.lat, c.lon)
     }
 
     @objc private func twoFingerTap(_ g: UITapGestureRecognizer) {

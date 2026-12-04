@@ -10,7 +10,9 @@ final class AppModel {
     /// Places the user added. The current location is kept separately and always comes first.
     var saved: [Place] = [] { didSet { persist(); syncMarkers() } }
     var current: Place? { didSet { syncMarkers() } }
-    var places: [Place] { (current.map { [$0] } ?? []) + saved }
+    /// A spot tapped on the globe; shown last, until kept or dropped.
+    var pinned: Place? { didSet { syncMarkers() } }
+    var places: [Place] { (current.map { [$0] } ?? []) + saved + (pinned.map { [$0] } ?? []) }
 
     var selectedID: UUID?
     var selected: Place? { places.first { $0.id == selectedID } ?? places.first }
@@ -44,6 +46,7 @@ final class AppModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        globe.onTap = { [weak self] lat, lon in self?.inspect(latitude: lat, longitude: lon) }
         globe.detailRenderer = { [weak self] region in
             let palette: MapPalette = self?.dark == true ? .dark : .light
             return await Task.detached(priority: .userInitiated) { BaseMap.renderPatch(region, palette: palette) }.value
@@ -139,6 +142,42 @@ final class AppModel {
         saved.remove(atOffsets: offsets)
         removed.forEach { forecasts[$0] = nil }
         if let id = selectedID, removed.contains(id), let p = places.first { select(p) }
+    }
+
+    /// Show the weather for any spot on the globe.
+    func inspect(latitude: Double, longitude: Double, nameIt: Bool = true) {
+        let pin = Place(id: Place.pinID, name: Place.coordinateName(latitude: latitude, longitude: longitude), region: nil,
+                        latitude: latitude, longitude: longitude, timeZoneID: nil)
+        forecasts[Place.pinID] = nil
+        failures[Place.pinID] = nil
+        pinned = pin
+        selectedID = Place.pinID
+        Task { await refresh(pin, force: true) }
+        guard nameIt else { return }
+        Task {
+            guard let found = await LocationService.describe(latitude: latitude, longitude: longitude),
+                  pinned?.latitude == latitude, pinned?.longitude == longitude else { return }
+            pinned?.name = found.name
+            pinned?.region = found.region
+        }
+    }
+
+    /// Keep the pinned spot as one of the user's places.
+    func keepPin() {
+        guard var place = pinned else { return }
+        let forecast = forecasts[Place.pinID]
+        pinned = nil
+        forecasts[Place.pinID] = nil
+        place.id = UUID()
+        if let forecast { forecasts[place.id] = forecast }
+        add(place)
+    }
+
+    func dropPin() {
+        pinned = nil
+        forecasts[Place.pinID] = nil
+        failures[Place.pinID] = nil
+        if selectedID == Place.pinID, let first = places.first { select(first) } else if selectedID == Place.pinID { selectedID = nil }
     }
 
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {

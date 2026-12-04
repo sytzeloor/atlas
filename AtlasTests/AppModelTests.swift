@@ -61,3 +61,52 @@ import Testing
         #expect(model.places.count == 2)
     }
 }
+
+@MainActor @Suite struct PinTests {
+    let defaults = UserDefaults(suiteName: "atlas.tests.\(UUID().uuidString)")!
+
+    @Test func coordinateNames() {
+        #expect(Place.coordinateName(latitude: 52.3676, longitude: 4.9041) == "52.37° N, 4.90° E")
+        #expect(Place.coordinateName(latitude: -33.8688, longitude: -70.5) == "33.87° S, 70.50° W")
+    }
+
+    @Test func inspectingDropsAPinAndSelectsIt() {
+        let model = AppModel(defaults: defaults)
+        model.inspect(latitude: 10, longitude: 20, nameIt: false)
+        #expect(model.pinned?.isPin == true)
+        #expect(model.selected?.id == Place.pinID)
+        #expect(model.places.last?.id == Place.pinID)
+        #expect(model.saved.isEmpty)
+        // Another tap moves the same pin.
+        model.inspect(latitude: -5, longitude: 30, nameIt: false)
+        #expect(model.places.filter(\.isPin).count == 1)
+        #expect(model.pinned?.latitude == -5)
+    }
+
+    @Test func keepingThePinSavesItAsANewPlace() {
+        let model = AppModel(defaults: defaults)
+        model.inspect(latitude: 10, longitude: 20, nameIt: false)
+        model.keepPin()
+        #expect(model.pinned == nil)
+        #expect(model.saved.count == 1)
+        #expect(model.saved[0].isPin == false)
+        #expect(model.saved[0].latitude == 10)
+        #expect(model.selected?.id == model.saved[0].id)
+    }
+
+    @Test func droppingThePinSelectsAnotherPlace() {
+        let model = AppModel(defaults: defaults)
+        let oslo = Place(id: UUID(), name: "Oslo", region: nil, latitude: 59.9, longitude: 10.7, timeZoneID: nil)
+        model.add(oslo)
+        model.inspect(latitude: 10, longitude: 20, nameIt: false)
+        model.dropPin()
+        #expect(model.pinned == nil)
+        #expect(model.selected?.id == oslo.id)
+    }
+
+    @Test func pinsAreNotPersisted() {
+        let model = AppModel(defaults: defaults)
+        model.inspect(latitude: 10, longitude: 20, nameIt: false)
+        #expect(AppModel(defaults: defaults).places.isEmpty)
+    }
+}

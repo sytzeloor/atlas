@@ -17,6 +17,7 @@ struct ForecastPanel: View {
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 12)
+                        if place.isPin { PinActions().padding(.top, 14) }
                         PlaceTabs().padding(.top, 14)
                         Part("Rain, next three hours") { NowcastChart(forecast: f) }
                         Part("Next 24 hours") { HourStrip(forecast: f) }
@@ -116,6 +117,25 @@ private struct NowHeader: View {
     }
 }
 
+/// Keep or drop a spot tapped on the globe.
+private struct PinActions: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        HStack(spacing: 20) {
+            Button { model.keepPin() } label: {
+                Label("Add to my places", systemImage: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().stroke(Theme.ink, lineWidth: 1))
+            }
+            Button("Remove pin") { model.dropPin() }
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.inkSoft)
+        }
+        .foregroundStyle(Theme.ink)
+    }
+}
+
 private struct PlaceTabs: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -124,7 +144,7 @@ private struct PlaceTabs: View {
                 ForEach(model.places) { place in
                     let on = place.id == model.selected?.id
                     Button { model.select(place) } label: {
-                        Text(place.name)
+                        (place.isPin ? Text(Image(systemName: "mappin")) + Text(" " + place.name) : Text(place.name))
                             .font(.serif(16))
                             .foregroundStyle(on ? Theme.ink : Theme.faint)
                             .underline(on, color: Theme.ink)
