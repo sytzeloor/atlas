@@ -220,7 +220,7 @@ final class GlobeController: NSObject {
 
     // MARK: Geometry
 
-    private static func radians(_ d: Double) -> Float { Float(d * .pi / 180) }
+    nonisolated private static func radians(_ d: Double) -> Float { Float(d * .pi / 180) }
     private static func clampDistance(_ d: Float) -> Float { min(max(d, closestDistance), farthestDistance) }
     fileprivate static func wrap(_ lon: Double) -> Double {
         var l = lon.truncatingRemainder(dividingBy: 360)
@@ -229,7 +229,7 @@ final class GlobeController: NSObject {
     }
 
     /// Unit-sphere position of a coordinate, prime meridian on +Z, north on +Y.
-    static func position(_ lat: Double, _ lon: Double) -> SIMD3<Float> {
+    nonisolated static func position(_ lat: Double, _ lon: Double) -> SIMD3<Float> {
         let la = radians(lat), lo = radians(lon)
         return SIMD3(cos(la) * sin(lo), sin(la), cos(la) * cos(lo))
     }

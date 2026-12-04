@@ -25,6 +25,11 @@ enum OpenMeteo {
         ]
         let (data, response) = try await URLSession.shared.data(from: c.url!)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        return try parseForecast(data)
+    }
+
+    /// Turn an Open-Meteo forecast response into a `Forecast`, plus the time zone identifier it is in.
+    static func parseForecast(_ data: Data, fetchedAt: Date = Date()) throws -> (Forecast, String) {
         let r = try JSONDecoder().decode(Response.self, from: data)
         let tz = TimeZone(identifier: r.timezone) ?? TimeZone(secondsFromGMT: r.utc_offset_seconds) ?? .current
 
@@ -74,7 +79,7 @@ enum OpenMeteo {
                               uvMax: dd.uv_index_max[safe: i] ?? nil))
         }
 
-        return (Forecast(fetchedAt: Date(), timeZone: tz, current: current, nowcast: nowcast, hours: hours, days: days), r.timezone)
+        return (Forecast(fetchedAt: fetchedAt, timeZone: tz, current: current, nowcast: nowcast, hours: hours, days: days), r.timezone)
     }
 
     private struct Response: Decodable {
@@ -124,6 +129,10 @@ enum OpenMeteo {
         c.queryItems = [.init(name: "name", value: query), .init(name: "count", value: "12"),
                         .init(name: "language", value: "en"), .init(name: "format", value: "json")]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
+        return try parseSearch(data)
+    }
+
+    static func parseSearch(_ data: Data) throws -> [Place] {
         struct R: Decodable {
             struct Item: Decodable { let name: String; let latitude: Double; let longitude: Double; let country: String?; let admin1: String?; let timezone: String? }
             let results: [Item]?
@@ -166,9 +175,14 @@ enum OpenMeteo {
                         .init(name: "longitude", value: lons.joined(separator: ",")),
                         .init(name: "current", value: "temperature_2m")]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
+        return try parseGrid(data)
+    }
+
+    static func parseGrid(_ data: Data) throws -> Grid {
+        let count = Grid.lats.count * Grid.lons.count
         struct Item: Decodable { struct C: Decodable { let temperature_2m: Double? }; let current: C }
         let items = try JSONDecoder().decode([Item].self, from: data)
-        guard items.count == lats.count else { throw Failure.badResponse }
+        guard items.count == count else { throw Failure.badResponse }
         var values: [[Double]] = []
         for i in 0..<Grid.lats.count {
             values.append((0..<Grid.lons.count).map { j in items[i * Grid.lons.count + j].current.temperature_2m ?? 0 })
