@@ -38,6 +38,8 @@ final class GlobeController: NSObject {
     @ObservationIgnored private let overlay: SCNNode
     /// Holds the world overlay, so close zoom can hide it while a sharp patch stands in.
     @ObservationIgnored private let overlayHolder = SCNNode()
+    /// The night side, a soft shadow over everything else.
+    @ObservationIgnored private let night = SCNNode(geometry: GlobeController.shell(radius: 1.0085, border: false))
     @ObservationIgnored private let mapPatch: Patch
     @ObservationIgnored private let weatherPatch: Patch
     @ObservationIgnored private let cameraNode = SCNNode()
@@ -94,6 +96,9 @@ final class GlobeController: NSObject {
         overlayHolder.addChildNode(overlay)
         globe.addChildNode(overlayHolder)
         globe.addChildNode(weatherPatch.node)
+        night.renderingOrder = 4
+        night.geometry?.firstMaterial?.lightingModel = .constant   // shading of its own, not lit again
+        globe.addChildNode(night)
         scene.rootNode.addChildNode(globe)
 
         let camera = SCNCamera()
@@ -170,6 +175,11 @@ final class GlobeController: NSObject {
     /// Plain sea colour shown until the base map has been drawn.
     func setSea(_ c: (UInt8, UInt8, UInt8)) {
         earth.geometry?.firstMaterial?.diffuse.contents = UIColor(red: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: 1)
+    }
+
+    /// The night shading texture; nil hides it.
+    func setNight(_ image: CGImage?) {
+        night.geometry?.firstMaterial?.diffuse.contents = image ?? UIColor.clear
     }
 
     func setOverlay(_ image: CGImage?) {

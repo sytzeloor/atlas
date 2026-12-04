@@ -80,6 +80,7 @@ final class AppModel {
         if let first = saved.first, current == nil { globe.flyTo(latitude: first.latitude, longitude: first.longitude, animated: false) }
 
         await updateBase()
+        await updateNight()
         // Unstructured, so a view-lifecycle cancellation never cuts a download short.
         Task { await loadLayer() }
         for p in saved { Task { await refresh(p) } }
@@ -88,6 +89,7 @@ final class AppModel {
         Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(120))
+                await updateNight()
                 await loadLayer()
                 for p in places { await refresh(p) }
             }
@@ -104,6 +106,14 @@ final class AppModel {
         if started { Task { await loadLayer() } }
         if baseCache[dark] == nil { globe.setSea(dark ? MapPalette.dark.sea : MapPalette.light.sea) }
         Task { await updateBase() }
+        if started { Task { await updateNight() } }
+    }
+
+    /// Shade the night side of the globe, as it is right now.
+    func updateNight(at date: Date = .now) async {
+        let dark = self.dark
+        let image = await Task.detached(priority: .utility) { Sun.nightTexture(at: date, dark: dark) }.value
+        globe.setNight(image)
     }
 
     private func updateBase() async {
