@@ -11,7 +11,7 @@ enum BaseMap {
         static let maskWidth = 1440, maskHeight = 720
     }
 
-    static func render(width: Int = 4096) -> Result? {
+    static func render(width: Int = 4096, palette: MapPalette = .light) -> Result? {
         let height = width / 2
         let land = loadRings("land")
         let borders = loadRings("borders")
@@ -34,9 +34,9 @@ enum BaseMap {
         ctx.setShouldAntialias(true)
         let s = CGFloat(width) / 4096
 
-        ctx.setFillColor(rgb(Theme.seaRGB)); ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(rgb(palette.sea)); ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
-        ctx.setStrokeColor(rgb(Theme.inkRGB, 0.07)); ctx.setLineWidth(1.6 * s)
+        ctx.setStrokeColor(rgb(palette.ink, palette.graticule)); ctx.setLineWidth(1.6 * s)
         for lon in stride(from: -180.0, through: 180.0, by: 15) {
             let x = CGFloat((lon + 180) / 360) * CGFloat(width)
             ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: CGFloat(height)))
@@ -48,13 +48,13 @@ enum BaseMap {
         ctx.strokePath()
 
         let landPath = path(land, w: width, h: height, close: true)
-        ctx.addPath(landPath); ctx.setFillColor(rgb(Theme.landRGB)); ctx.fillPath(using: .evenOdd)
+        ctx.addPath(landPath); ctx.setFillColor(rgb(palette.land)); ctx.fillPath(using: .evenOdd)
 
         ctx.addPath(path(borders, w: width, h: height, close: false))
-        ctx.setStrokeColor(rgb(Theme.inkRGB, 0.2)); ctx.setLineWidth(1.3 * s); ctx.strokePath()
+        ctx.setStrokeColor(rgb(palette.ink, palette.borders)); ctx.setLineWidth(1.3 * s); ctx.strokePath()
 
         ctx.addPath(landPath)
-        ctx.setStrokeColor(rgb(Theme.coastRGB)); ctx.setLineWidth(2.0 * s); ctx.setLineJoin(.round); ctx.strokePath()
+        ctx.setStrokeColor(rgb(palette.coast)); ctx.setLineWidth(2.0 * s); ctx.setLineJoin(.round); ctx.strokePath()
 
         guard let texture = ctx.makeImage() else { return nil }
 

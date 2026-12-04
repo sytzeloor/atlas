@@ -144,6 +144,7 @@ private struct PlaceTabs: View {
 
 private struct NowcastChart: View {
     let forecast: Forecast
+    @Environment(\.colorScheme) private var colorScheme
     private let maxValue = 1.2   // mm per 15 minutes; heavier rain sits at the top
     private let light = 0.25, moderate = 0.75
 
@@ -165,7 +166,7 @@ private struct NowcastChart: View {
                         ForEach(Array(slots.enumerated()), id: \.offset) { _, s in
                             let v = min(s.precipitation, maxValue)
                             RoundedRectangle(cornerRadius: 2)
-                                .fill(Ramp.rain.color(v / maxValue))
+                                .fill((colorScheme == .dark ? Ramp.rainOnDark : Ramp.rain).color(v / maxValue))
                                 .frame(height: max(v > 0.01 ? 3 : 0, h * v / maxValue))
                                 .frame(maxWidth: .infinity)
                         }
@@ -179,7 +180,7 @@ private struct NowcastChart: View {
                 }
             }
             .frame(height: 64)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xC9D4DB)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.underline).frame(height: 1) }
 
             HStack {
                 ForEach([0, 4, 8], id: \.self) { i in

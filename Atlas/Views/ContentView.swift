@@ -1,13 +1,19 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var colorScheme
     @State private var detent: PresentationDetent = ContentView.collapsed
 
     static let collapsed = PresentationDetent.height(268)
     static let expanded = PresentationDetent.fraction(0.86)
 
     var body: some View {
+        layout.onChange(of: colorScheme, initial: true) { model.setAppearance(dark: colorScheme == .dark) }
+    }
+
+    @ViewBuilder private var layout: some View {
         if sizeClass == .regular {
             GeometryReader { geo in
                 if geo.size.width > geo.size.height {
@@ -43,6 +49,7 @@ struct ContentView: View {
 /// iPad sheets in regular width ignore detents, so the portrait drawer is drawn by hand.
 private struct ForecastDrawerLayout: View {
     let height: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expanded = false
     @GestureState private var drag: CGFloat = 0
 
@@ -66,7 +73,7 @@ private struct ForecastDrawerLayout: View {
             .background(
                 UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30)
                     .fill(Theme.paper)
-                    .shadow(color: Theme.ink.opacity(0.08), radius: 18, y: -2)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 18, y: -2)
                     .ignoresSafeArea(edges: .bottom)
             )
         }

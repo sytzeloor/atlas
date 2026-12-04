@@ -104,6 +104,11 @@ final class GlobeController: NSObject {
         earth.geometry?.firstMaterial?.diffuse.contents = image
     }
 
+    /// Plain sea colour shown until the base map has been drawn.
+    func setSea(_ c: (UInt8, UInt8, UInt8)) {
+        earth.geometry?.firstMaterial?.diffuse.contents = UIColor(red: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: 1)
+    }
+
     func setOverlay(_ image: CGImage?) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.25

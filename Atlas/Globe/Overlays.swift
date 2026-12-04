@@ -61,7 +61,7 @@ enum Overlays {
 
     // MARK: Clouds
 
-    static func clouds() async throws -> CGImage {
+    static func clouds(dark: Bool = false) async throws -> CGImage {
         let width = Self.width, height = Self.height
         let size = (width, height)
         async let gibsData = fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
@@ -113,6 +113,8 @@ enum Overlays {
                     }
                     var a = (eumA ?? 0) * eumWeight + gibsA * (1 - eumWeight)
                     a *= polar
+                    // On the dark globe thin haze and coverage edges show as grey veils: keep only real cloud.
+                    if dark { a = smoothstep(0.45, 1.0, a) }
                     if a > 0.02 {
                         let shade = 253 - a * 14
                         out.set(x, y, shade, shade + 1, shade + 2, alpha: a * 0.9)
@@ -126,7 +128,7 @@ enum Overlays {
 
     // MARK: Rain
 
-    static func rain() async throws -> CGImage {
+    static func rain(dark: Bool = false) async throws -> CGImage {
         let width = Self.width, height = Self.height
         let data = try await fetch(wms("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
                                        layers: "IMERG_Precipitation_Rate_30min", size: (width, height)))
@@ -144,8 +146,8 @@ enum Overlays {
                     } else {
                         // Green (light) through yellow to red (heavy).
                         let intensity = min(max(1 - (h > 300 ? 0 : h) / 135, 0.08), 1)
-                        let c = Ramp.rain.rgb(intensity)
-                        out.set(x, y, c.0, c.1, c.2, alpha: (0.55 + 0.35 * intensity) * p.a)
+                        let c = (dark ? Ramp.rainOnDark : Ramp.rain).rgb(intensity)
+                        out.set(x, y, c.0, c.1, c.2, alpha: (dark ? 0.7 + 0.25 * intensity : 0.55 + 0.35 * intensity) * p.a)
                     }
                 }
             }

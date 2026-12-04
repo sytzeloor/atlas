@@ -10,22 +10,41 @@ extension Color {
     }
 }
 
-/// The Atlas palette: sea, mist, sage land, paper, ink, and one blue used only for rain.
-enum Theme {
-    static let mist = Color(hex: 0xE4EBF0)
-    static let paper = Color(hex: 0xFBFCFC)
-    static let ink = Color(hex: 0x1F3442)
-    static let inkSoft = Color(hex: 0x4C6577)
-    static let faint = Color(hex: 0x7890A0)
-    static let rule = Color(hex: 0xE3E9ED)
-    static let track = Color(hex: 0xEDF1F4)
-    static let rain = Color(hex: 0x2F64A8)
+extension Color {
+    /// A colour that follows light and dark mode.
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { traits in
+            let h = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((h >> 16) & 0xFF) / 255, green: CGFloat((h >> 8) & 0xFF) / 255,
+                           blue: CGFloat(h & 0xFF) / 255, alpha: 1)
+        })
+    }
+}
 
-    // Raw values used when drawing textures.
-    static let seaRGB: (UInt8, UInt8, UInt8) = (0xBA, 0xCF, 0xDD)
-    static let landRGB: (UInt8, UInt8, UInt8) = (0xE1, 0xE7, 0xD8)
-    static let coastRGB: (UInt8, UInt8, UInt8) = (0x8F, 0xA6, 0xB5)
-    static let inkRGB: (UInt8, UInt8, UInt8) = (0x1F, 0x34, 0x42)
+/// The Atlas palette: sea, mist, sage land, paper, ink, and one blue used only for rain.
+/// Dark mode is the same atlas read at night: a deep ink page with pale type.
+enum Theme {
+    static let mist = Color(light: 0xE4EBF0, dark: 0x0E171E)
+    static let paper = Color(light: 0xFBFCFC, dark: 0x15212A)
+    static let ink = Color(light: 0x1F3442, dark: 0xE4EBEE)
+    static let inkSoft = Color(light: 0x4C6577, dark: 0xA7B8C4)
+    static let faint = Color(light: 0x7890A0, dark: 0x70879A)
+    static let rule = Color(light: 0xE3E9ED, dark: 0x25343F)
+    static let track = Color(light: 0xEDF1F4, dark: 0x22303A)
+    static let rain = Color(light: 0x2F64A8, dark: 0x7FA9E3)
+    static let underline = Color(light: 0xC9D4DB, dark: 0x3A4C59)
+}
+
+/// Colours used when drawing the globe's base map texture.
+struct MapPalette {
+    typealias RGB = (UInt8, UInt8, UInt8)
+    let sea: RGB, land: RGB, coast: RGB, ink: RGB
+    let graticule: CGFloat, borders: CGFloat
+
+    static let light = MapPalette(sea: (0xBA, 0xCF, 0xDD), land: (0xE1, 0xE7, 0xD8), coast: (0x8F, 0xA6, 0xB5),
+                                  ink: (0x1F, 0x34, 0x42), graticule: 0.07, borders: 0.2)
+    static let dark = MapPalette(sea: (0x1A, 0x2D, 0x3B), land: (0x2E, 0x3B, 0x35), coast: (0x58, 0x71, 0x82),
+                                 ink: (0xE4, 0xEB, 0xEE), graticule: 0.06, borders: 0.16)
 }
 
 extension Font {
@@ -69,6 +88,9 @@ struct Ramp {
 
     /// Rain intensity, 0 (light) to 1 (heavy).
     static let rain = Ramp(stops: [(0, hex(0x8FB7DA)), (0.5, hex(0x2F64A8)), (1, hex(0x4B3B8C))])
+
+    /// The same scale lifted for the dark globe: dark blues would vanish into the night sea.
+    static let rainOnDark = Ramp(stops: [(0, hex(0x4F86C6)), (0.5, hex(0x8CC2F5)), (1, hex(0xD9C8FF))])
 }
 
 func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {

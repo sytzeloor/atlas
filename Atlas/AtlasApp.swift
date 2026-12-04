@@ -8,7 +8,6 @@ struct AtlasApp: App {
         WindowGroup {
             ContentView()
                 .environment(model)
-                .preferredColorScheme(.light)
                 .tint(Theme.ink)
                 .task { await model.start() }
         }

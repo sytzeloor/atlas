@@ -20,14 +20,17 @@ final class AppModel {
     var locationUnavailable = false
 
     var layer: GlobeLayer = .clouds { didSet { if oldValue != layer { Task { await loadLayer() } } } }
-    @ObservationIgnored private var loadingLayer: GlobeLayer?
+    @ObservationIgnored private var loadingLayer: String?
     var layerLoading = false
     var layerStamp = ""
     var showPlaces = false
 
-    @ObservationIgnored private var layerCache: [GlobeLayer: (image: CGImage, at: Date)] = [:]
+    @ObservationIgnored private var layerCache: [String: (image: CGImage, at: Date)] = [:]
     @ObservationIgnored private var landMask: [UInt8]?
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var dark = false
+    @ObservationIgnored private var baseCache: [Bool: CGImage] = [:]
+    @ObservationIgnored private var baseRendering = false
     private static let storeKey = "places.v1"
 
     init() {
@@ -59,10 +62,7 @@ final class AppModel {
         location.start()
         if let first = saved.first, current == nil { globe.flyTo(latitude: first.latitude, longitude: first.longitude, animated: false) }
 
-        if let base = await Task.detached(priority: .userInitiated, operation: { BaseMap.render() }).value {
-            globe.setBase(base.texture)
-            landMask = base.landMask
-        }
+        await updateBase()
         // Unstructured, so a view-lifecycle cancellation never cuts a download short.
         Task { await loadLayer() }
         for p in saved { Task { await refresh(p) } }
@@ -75,6 +75,31 @@ final class AppModel {
                 for p in places { await refresh(p) }
             }
         }
+    }
+
+    // MARK: Appearance
+
+    /// Follow light or dark mode: the globe gets its own base map for each.
+    func setAppearance(dark: Bool) {
+        guard dark != self.dark || baseCache.isEmpty else { return }
+        self.dark = dark
+        if started { Task { await loadLayer() } }
+        if baseCache[dark] == nil { globe.setSea(dark ? MapPalette.dark.sea : MapPalette.light.sea) }
+        Task { await updateBase() }
+    }
+
+    private func updateBase() async {
+        let want = dark
+        if let image = baseCache[want] { globe.setBase(image); return }
+        guard !baseRendering else { return }
+        baseRendering = true
+        let palette: MapPalette = want ? .dark : .light
+        let result = await Task.detached(priority: .userInitiated) { BaseMap.render(palette: palette) }.value
+        baseRendering = false
+        guard let result else { return }
+        baseCache[want] = result.texture
+        if landMask == nil { landMask = result.landMask }
+        await updateBase()   // apply it, or catch up with a switch made while drawing
     }
 
     // MARK: Places
@@ -132,24 +157,25 @@ final class AppModel {
     // MARK: Globe layers
 
     func loadLayer() async {
-        let layer = self.layer
-        if let cached = layerCache[layer], Date().timeIntervalSince(cached.at) < layer.lifetime {
+        let layer = self.layer, dark = self.dark
+        let key = "\(layer)-\(dark)"
+        if let cached = layerCache[key], Date().timeIntervalSince(cached.at) < layer.lifetime {
             globe.setOverlay(cached.image); stamp(layer, cached.at); return
         }
-        if loadingLayer == layer { return }
-        loadingLayer = layer
+        if loadingLayer == key { return }
+        loadingLayer = key
         layerLoading = true
         defer { layerLoading = false; loadingLayer = nil }
         do {
             let image: CGImage
             switch layer {
-            case .clouds: image = try await Overlays.clouds()
-            case .rain: image = try await Overlays.rain()
+            case .clouds: image = try await Overlays.clouds(dark: dark)
+            case .rain: image = try await Overlays.rain(dark: dark)
             case .temperature: image = try await Overlays.temperature(landMask: landMask)
             }
             let now = Date()
-            layerCache[layer] = (image, now)
-            if self.layer == layer { globe.setOverlay(image); stamp(layer, now) }
+            layerCache[key] = (image, now)
+            if self.layer == layer && self.dark == dark { globe.setOverlay(image); stamp(layer, now) }
         } catch {
             if self.layer == layer { layerStamp = "Couldn't load \(layer.title.lowercased())" }
         }
