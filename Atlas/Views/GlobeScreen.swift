@@ -12,10 +12,29 @@ struct GlobeScreen: View {
             LayerPicker()
                 .padding(.horizontal, 24)
                 .padding(.top, 10)
-            ZStack {
+            ZStack(alignment: .bottomTrailing) {
                 GlobeView(controller: model.globe)
+                    .accessibilityElement()
+                    .accessibilityLabel("Globe")
+                    .accessibilityHint("Double-tap a spot to zoom in on it")
+                    .accessibilityZoomAction { action in
+                        model.globe.zoom(by: action.direction == .zoomIn ? 1 / 2.6 : 2.6)
+                    }
                 GlobeLabels()
+                if model.globe.isZoomedIn {
+                    Button { model.globe.zoomOut() } label: {
+                        Image(systemName: "globe")
+                            .font(.system(size: 19, weight: .light))
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Theme.paper))
+                    }
+                    .padding(20)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    .accessibilityLabel("Show the whole globe")
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: model.globe.isZoomedIn)
             .padding(.bottom, bottomInset)
         }
         .background(Theme.mist.ignoresSafeArea())

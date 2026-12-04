@@ -34,6 +34,10 @@ final class AppModel {
     private static let storeKey = "places.v1"
 
     init() {
+        globe.detailRenderer = { [weak self] region in
+            let palette: MapPalette = self?.dark == true ? .dark : .light
+            return await Task.detached(priority: .userInitiated) { BaseMap.renderPatch(region, palette: palette) }.value
+        }
         if let data = UserDefaults.standard.data(forKey: Self.storeKey),
            let list = try? JSONDecoder().decode([Place].self, from: data) {
             saved = list
@@ -83,6 +87,7 @@ final class AppModel {
     func setAppearance(dark: Bool) {
         guard dark != self.dark || baseCache.isEmpty else { return }
         self.dark = dark
+        globe.invalidateDetail()
         if started { Task { await loadLayer() } }
         if baseCache[dark] == nil { globe.setSea(dark ? MapPalette.dark.sea : MapPalette.light.sea) }
         Task { await updateBase() }

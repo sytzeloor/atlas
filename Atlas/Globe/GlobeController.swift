@@ -3,34 +3,58 @@ import SwiftUI
 import UIKit
 import simd
 
-/// Owns the SceneKit globe: the textured earth, a transparent weather overlay shell,
-/// drag to turn (with a little inertia), pinch to zoom, and fly-to animations.
-/// Publishes where each marker sits on screen so SwiftUI can draw crisp labels on top.
+/// Owns the SceneKit globe: the textured earth, a sharp map patch for close zoom, a transparent
+/// weather overlay shell, drag to turn (with a little inertia), pinch and double-tap to zoom, and
+/// fly-to animations. Publishes where each marker sits on screen so SwiftUI can draw crisp labels on top.
 @MainActor @Observable
 final class GlobeController: NSObject {
     struct Marker: Equatable { let id: UUID; let latitude: Double; let longitude: Double }
 
+    static let homeDistance: Float = 4.6
+    static let closestDistance: Float = 1.22
+    static let farthestDistance: Float = 7
+
     /// Screen positions of the markers on the visible side of the globe.
     private(set) var projected: [UUID: CGPoint] = [:]
+    /// True when zoomed in past the whole-globe view.
+    private(set) var isZoomedIn = false
 
     @ObservationIgnored let view = SCNView(frame: .zero)
     @ObservationIgnored var markers: [Marker] = []
+    /// Draws a sharp base map for a region when zoomed in. Set by the app model.
+    @ObservationIgnored var detailRenderer: ((BaseMap.Region) async -> CGImage?)?
 
     @ObservationIgnored private let scene = SCNScene()
     @ObservationIgnored private let globe = SCNNode()
     @ObservationIgnored private let earth: SCNNode
+    @ObservationIgnored private let detail: SCNNode
     @ObservationIgnored private let overlay: SCNNode
     @ObservationIgnored private let cameraNode = SCNNode()
     @ObservationIgnored private var link: CADisplayLink?
 
     @ObservationIgnored private var latitude = 30.0
     @ObservationIgnored private var longitude = 0.0
-    @ObservationIgnored private var distance: Float = 4.6
+    @ObservationIgnored private var distance: Float = GlobeController.homeDistance
     @ObservationIgnored private var velocity = CGPoint.zero      // degrees per second
     @ObservationIgnored private var panning = false
+    @ObservationIgnored private var pinching = false
     @ObservationIgnored private var lastTick: CFTimeInterval = 0
-    @ObservationIgnored private var pinchStart: Float = 4.6
-    @ObservationIgnored private var flight: (from: simd_quatf, to: simd_quatf, start: CFTimeInterval, duration: CFTimeInterval)?
+    @ObservationIgnored private var pinchStart: Float = GlobeController.homeDistance
+    @ObservationIgnored private var pinchAnchor: (lat: Double, lon: Double)?
+
+    private struct Flight {
+        let from: simd_quatf, to: simd_quatf
+        let fromDistance: Float, toDistance: Float
+        let start: CFTimeInterval, duration: CFTimeInterval
+    }
+    @ObservationIgnored private var flight: Flight?
+
+    // Close-zoom map patch.
+    @ObservationIgnored private var detailRegion: BaseMap.Region?
+    @ObservationIgnored private var detailPending = false
+    @ObservationIgnored private var detailGeneration = 0
+    @ObservationIgnored private var stillFor: CFTimeInterval = 0
+    private static let detailBelow: Float = 2.5
 
     override init() {
         let sphere = SCNSphere(radius: 1)
@@ -43,32 +67,26 @@ final class GlobeController: NSObject {
         sphere.materials = [m]
         earth = SCNNode(geometry: sphere)
 
-        let shell = SCNSphere(radius: 1.006)
-        shell.segmentCount = 160
-        let o = SCNMaterial()
-        o.lightingModel = .lambert
-        o.diffuse.contents = UIColor.clear
-        o.diffuse.mipFilter = .linear
-        o.diffuse.wrapS = .repeat
-        o.transparencyMode = .aOne
-        o.blendMode = .alpha
-        o.writesToDepthBuffer = false
-        shell.materials = [o]
-        overlay = SCNNode(geometry: shell)
-        overlay.renderingOrder = 1
+        detail = SCNNode(geometry: Self.shell(radius: 1.002, border: true))
+        detail.renderingOrder = 1
+        detail.opacity = 0
+
+        overlay = SCNNode(geometry: Self.shell(radius: 1.006, border: false))
+        overlay.renderingOrder = 2
 
         super.init()
 
         // SCNSphere's texture mapping already puts the prime meridian on +Z, matching `position(_:_:)`.
 
         globe.addChildNode(earth)
+        globe.addChildNode(detail)
         globe.addChildNode(overlay)
         scene.rootNode.addChildNode(globe)
 
         let camera = SCNCamera()
         camera.fieldOfView = 30
         camera.projectionDirection = .horizontal
-        camera.zNear = 0.1
+        camera.zNear = 0.05
         camera.zFar = 50
         cameraNode.camera = camera
         cameraNode.position = SCNVector3(0, 0, distance)
@@ -91,11 +109,40 @@ final class GlobeController: NSObject {
 
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:))))
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(doubleTap)
+        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTap(_:)))
+        twoFingerTap.numberOfTouchesRequired = 2
+        view.addGestureRecognizer(twoFingerTap)
 
         applyOrientation()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+    }
+
+    /// A transparent sphere for textures that sit on top of the earth.
+    private static func shell(radius: CGFloat, border: Bool) -> SCNSphere {
+        let s = SCNSphere(radius: radius)
+        s.segmentCount = 160
+        let o = SCNMaterial()
+        o.lightingModel = .lambert
+        o.diffuse.contents = UIColor.clear
+        o.diffuse.mipFilter = .linear
+        if border {
+            // The patch covers only part of the sphere; outside it, show nothing.
+            o.diffuse.wrapS = .clampToBorder
+            o.diffuse.wrapT = .clampToBorder
+            o.diffuse.borderColor = UIColor.clear
+        } else {
+            o.diffuse.wrapS = .repeat
+        }
+        o.transparencyMode = .aOne
+        o.blendMode = .alpha
+        o.writesToDepthBuffer = false
+        s.materials = [o]
+        return s
     }
 
     // MARK: Public
@@ -124,22 +171,53 @@ final class GlobeController: NSObject {
         SCNTransaction.commit()
     }
 
-    func flyTo(latitude: Double, longitude: Double, animated: Bool = true) {
+    /// Drop the close-zoom patch (for example after switching light and dark); it is redrawn when needed.
+    func invalidateDetail() {
+        detailGeneration += 1
+        detailRegion = nil
+        detailPending = false
+        detail.opacity = 0
+    }
+
+    /// Turn the globe to a place. Keeps the current zoom unless `distance` is given.
+    func flyTo(latitude: Double, longitude: Double, distance: Float? = nil, animated: Bool = true) {
         velocity = .zero
         let from = globe.simdOrientation
         self.latitude = min(max(latitude, -80), 80)
         self.longitude = longitude
+        let target = distance.map(Self.clampDistance) ?? self.distance
         if animated && !UIAccessibility.isReduceMotionEnabled {
-            flight = (from, orientation(), CACurrentMediaTime(), 1.1)
+            let far = Double(max(self.distance, target))
+            flight = Flight(from: from, to: orientation(), fromDistance: self.distance, toDistance: target,
+                            start: CACurrentMediaTime(), duration: far < 2.5 ? 0.8 : 1.1)
         } else {
             flight = nil
+            setDistance(target)
             applyOrientation()
         }
+    }
+
+    func zoom(by factor: Float) {
+        if flight != nil { flight = nil; syncCenterFromOrientation() }
+        let target = Self.clampDistance(1 + (distance - 1) * factor)
+        flyTo(latitude: latitude, longitude: longitude, distance: target)
+    }
+
+    /// Back to the whole globe, keeping the same spot in the middle.
+    func zoomOut() {
+        if flight != nil { flight = nil; syncCenterFromOrientation() }
+        flyTo(latitude: latitude, longitude: longitude, distance: Self.homeDistance)
     }
 
     // MARK: Geometry
 
     private static func radians(_ d: Double) -> Float { Float(d * .pi / 180) }
+    private static func clampDistance(_ d: Float) -> Float { min(max(d, closestDistance), farthestDistance) }
+    private static func wrap(_ lon: Double) -> Double {
+        var l = lon.truncatingRemainder(dividingBy: 360)
+        if l >= 180 { l -= 360 } else if l < -180 { l += 360 }
+        return l
+    }
 
     /// Unit-sphere position of a coordinate, prime meridian on +Z, north on +Y.
     static func position(_ lat: Double, _ lon: Double) -> SIMD3<Float> {
@@ -160,6 +238,14 @@ final class GlobeController: NSObject {
         SCNTransaction.commit()
     }
 
+    private func setDistance(_ d: Float) {
+        distance = d
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        cameraNode.position = SCNVector3(0, 0, d)
+        SCNTransaction.commit()
+    }
+
     /// Read the centre coordinate back from whatever orientation is showing right now.
     private func syncCenterFromOrientation() {
         let p = globe.simdOrientation.inverse.act(SIMD3<Float>(0, 0, 1))
@@ -167,12 +253,27 @@ final class GlobeController: NSObject {
         longitude = Double(atan2(p.x, p.z)) * 180 / .pi
     }
 
-    /// Degrees of arc per screen point at the current zoom.
+    /// The coordinate under a point on screen, if the globe is there.
+    private func coordinate(at point: CGPoint) -> (lat: Double, lon: Double)? {
+        let hits = view.hitTest(point, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: false])
+        guard let hit = hits.first(where: { $0.node === earth }) else { return nil }
+        let p = simd_normalize(SIMD3<Float>(hit.localCoordinates))
+        return (Double(asin(max(-1, min(1, p.y)))) * 180 / .pi, Double(atan2(p.x, p.z)) * 180 / .pi)
+    }
+
+    /// Half the size of the view, along the side the camera's field of view is fitted to.
+    private var fittedHalf: Double {
+        let b = view.bounds
+        return Double(b.height < b.width * 0.85 ? b.height : b.width) / 2
+    }
+
+    /// Degrees of arc per screen point at the centre of the globe, at the current zoom.
     private var degreesPerPoint: Double {
-        let half = Double(view.bounds.height < view.bounds.width * 0.85 ? view.bounds.height : view.bounds.width) / 2
+        let half = fittedHalf
         guard half > 0 else { return 0.3 }
-        let radiusPoints = half / (Double(distance) * tan(15 * .pi / 180))
-        return 180 / .pi / radiusPoints
+        // The surface at the centre is (distance - 1) from the camera.
+        let pointsPerRadian = half / (Double(distance - 1) * tan(15 * .pi / 180))
+        return 180 / .pi / pointsPerRadian
     }
 
     // MARK: Gestures
@@ -185,7 +286,10 @@ final class GlobeController: NSObject {
         case .changed:
             let t = g.translation(in: view); g.setTranslation(.zero, in: view)
             let k = degreesPerPoint
-            longitude -= Double(t.x) * k
+            // Far out the globe turns like a ball; close in, the map follows the finger (longitude stretches with latitude).
+            let close = 1 - smoothstep(1.6, 3.0, Double(distance))
+            let lonScale = close / max(cos(latitude * .pi / 180), 0.3) + (1 - close)
+            longitude -= Double(t.x) * k * lonScale
             latitude = min(max(latitude + Double(t.y) * k, -80), 80)
             applyOrientation()
         case .ended, .cancelled:
@@ -197,12 +301,38 @@ final class GlobeController: NSObject {
     }
 
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
-        if g.state == .began { pinchStart = distance }
-        distance = min(max(pinchStart / Float(g.scale), 1.7), 7)
-        cameraNode.position = SCNVector3(0, 0, distance)
+        switch g.state {
+        case .began:
+            pinching = true; velocity = .zero
+            if flight != nil { flight = nil; syncCenterFromOrientation() }
+            pinchStart = distance
+            pinchAnchor = coordinate(at: g.location(in: view))
+        case .changed:
+            let new = Self.clampDistance(pinchStart / Float(g.scale))
+            // Zoom around the fingers: move the centre toward (or away from) the point under them.
+            if let a = pinchAnchor, distance > 1 {
+                let f = 1 - Double((new - 1) / (distance - 1))
+                latitude = min(max(latitude + (a.lat - latitude) * f, -80), 80)
+                longitude += Self.wrap(a.lon - longitude) * f
+                applyOrientation()
+            }
+            setDistance(new)
+        default:
+            pinching = false
+            pinchAnchor = nil
+        }
     }
 
-    // MARK: Frame loop: inertia and label positions
+    @objc private func doubleTap(_ g: UITapGestureRecognizer) {
+        guard let c = coordinate(at: g.location(in: view)) else { return }
+        flyTo(latitude: c.lat, longitude: c.lon, distance: 1 + (distance - 1) / 2.6)
+    }
+
+    @objc private func twoFingerTap(_ g: UITapGestureRecognizer) {
+        zoom(by: 2.6)
+    }
+
+    // MARK: Frame loop: motion, close-zoom detail and label positions
 
     @objc private func tick(_ link: CADisplayLink) {
         let dt = lastTick == 0 ? 1 / 60 : min(link.timestamp - lastTick, 1 / 20)
@@ -212,6 +342,11 @@ final class GlobeController: NSObject {
             let t = min((link.timestamp - f.start) / f.duration, 1)
             let eased = Float(t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2)
             applyOrientation(simd_slerp(f.from, f.to, eased))
+            if f.fromDistance != f.toDistance {
+                // Interpolate height above the surface, so zooming feels even at every scale.
+                let a = f.fromDistance - 1, b = f.toDistance - 1
+                setDistance(1 + a * pow(b / a, eased))
+            }
             if t >= 1 { flight = nil }
         } else if !panning, abs(velocity.x) + abs(velocity.y) > 0.5 {
             longitude -= velocity.x * dt
@@ -225,11 +360,18 @@ final class GlobeController: NSObject {
         let fit: SCNCameraProjectionDirection = view.bounds.height < view.bounds.width * 0.85 ? .vertical : .horizontal
         if let camera = cameraNode.camera, camera.projectionDirection != fit { camera.projectionDirection = fit }
 
+        let zoomed = distance < Self.homeDistance * 0.8
+        if zoomed != isZoomedIn { isZoomedIn = zoomed }
+
+        updateDetail(dt: dt)
+
+        // A point is in front of the horizon when its depth toward the camera exceeds 1 / distance.
+        let horizon = 1 / distance + 0.01
         let q = globe.simdOrientation
         var next: [UUID: CGPoint] = [:]
         for m in markers {
             let p = q.act(Self.position(m.latitude, m.longitude))
-            guard p.z > 0.12 else { continue }
+            guard p.z > horizon else { continue }
             let s = view.projectPoint(SCNVector3(p.x, p.y, p.z))
             next[m.id] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
         }
@@ -243,6 +385,79 @@ final class GlobeController: NSObject {
             if abs(old.x - p.x) > 0.25 || abs(old.y - p.y) > 0.25 { return true }
         }
         return false
+    }
+
+    // MARK: Close-zoom detail
+
+    /// Once the globe settles while zoomed in, draw a sharp map for the area in view
+    /// and lay it over the (much coarser) whole-world texture.
+    private func updateDetail(dt: CFTimeInterval) {
+        let moving = flight != nil || panning || pinching || abs(velocity.x) + abs(velocity.y) > 0.5
+        stillFor = moving ? 0 : stillFor + dt
+
+        if distance < Self.detailBelow, stillFor > 0.15, !detailPending, detailRenderer != nil {
+            if flight == nil && !panning { syncCenterFromOrientation() }
+            let want = wantedRegion()
+            if needsNewDetail(want) { requestDetail(want) }
+        }
+
+        let target: Double = distance < Self.detailBelow + 0.2 && detailRegion != nil ? 1 : 0
+        let o = detail.opacity
+        if abs(o - target) > 0.001 {
+            SCNTransaction.begin(); SCNTransaction.disableActions = true
+            detail.opacity = o + (target - o) * min(1, dt * 7)
+            SCNTransaction.commit()
+        }
+    }
+
+    private func wantedRegion() -> BaseMap.Region {
+        let b = view.bounds
+        // Cover about twice what is on screen, so a little panning stays sharp.
+        let halfSpan = degreesPerPoint * Double(max(b.width, b.height)) / 2 * 2.2
+        let latHalf = min(max(halfSpan, 1.5), 40)
+        let lat = latitude, lon = Self.wrap(longitude)
+        let lonHalf = min(latHalf / max(cos(lat * .pi / 180), 0.25), 90)
+        return BaseMap.Region(south: max(lat - latHalf, -89.9), north: min(lat + latHalf, 89.9),
+                              west: lon - lonHalf, east: lon + lonHalf)
+    }
+
+    private func needsNewDetail(_ want: BaseMap.Region) -> Bool {
+        guard let cur = detailRegion else { return true }
+        let latSpan = cur.north - cur.south, wantSpan = want.north - want.south
+        if latSpan > wantSpan * 1.8 || latSpan < wantSpan * 0.8 { return true }   // zoomed in or out since
+        let midLat = (want.north + want.south) / 2, midLon = (want.west + want.east) / 2
+        let lonSpan = cur.east - cur.west
+        let inLat = abs(midLat - (cur.north + cur.south) / 2) < latSpan * 0.22
+        let inLon = abs(Self.wrap(midLon - (cur.east + cur.west) / 2)) < lonSpan * 0.22
+        return !(inLat && inLon)
+    }
+
+    private func requestDetail(_ region: BaseMap.Region) {
+        guard let render = detailRenderer else { return }
+        detailPending = true
+        let generation = detailGeneration
+        Task { [weak self] in
+            let image = await render(region)
+            guard let self, generation == self.detailGeneration else { return }
+            self.detailPending = false
+            guard let image else { return }
+            self.setDetail(image, region)
+        }
+    }
+
+    private func setDetail(_ image: CGImage, _ r: BaseMap.Region) {
+        // Map the sphere's texture coordinates (u: longitude, v: latitude from the north) onto the patch.
+        let u0 = (r.west + 180) / 360, uw = (r.east - r.west) / 360
+        let v0 = (90 - r.north) / 180, vh = (r.north - r.south) / 180
+        var m = SCNMatrix4Identity
+        m.m11 = Float(1 / uw); m.m22 = Float(1 / vh)
+        m.m41 = Float(-u0 / uw); m.m42 = Float(-v0 / vh)
+        guard let material = detail.geometry?.firstMaterial else { return }
+        SCNTransaction.begin(); SCNTransaction.disableActions = true
+        material.diffuse.contents = image
+        material.diffuse.contentsTransform = m
+        SCNTransaction.commit()
+        detailRegion = r
     }
 }
 

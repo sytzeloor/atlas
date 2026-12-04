@@ -11,10 +11,59 @@ enum BaseMap {
         static let maskWidth = 1440, maskHeight = 720
     }
 
+    /// A latitude/longitude box, in degrees.
+    struct Region: Equatable, Sendable {
+        var south, north, west, east: Double
+    }
+
+    private static let land = loadRings("land")
+    private static let borders = loadRings("borders")
+
+    /// A sharp map of one region, for close zoom. The patch is opaque and replaces the coarse
+    /// world texture where it covers it.
+    static func renderPatch(_ r: Region, size: Int = 2048, palette: MapPalette) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(size)); ctx.scaleBy(x: 1, y: -1)
+        ctx.setShouldAntialias(true)
+        let w = CGFloat(size), h = CGFloat(size)
+        func pt(_ lon: Double, _ lat: Double) -> CGPoint {
+            CGPoint(x: (lon - r.west) / (r.east - r.west) * w, y: (r.north - lat) / (r.north - r.south) * h)
+        }
+        func path(_ rings: [[CGPoint]], close: Bool) -> CGPath {
+            let p = CGMutablePath()
+            for ring in rings where ring.count > 1 {
+                p.addLines(between: ring.map { pt($0.x, $0.y) })
+                if close { p.closeSubpath() }
+            }
+            return p
+        }
+
+        ctx.setFillColor(rgb(palette.sea)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+
+        // Graticule: every 15°, and fainter every 5° once there is room for it.
+        let span = r.north - r.south
+        for (step, alpha) in [(5.0, palette.graticule * 0.6), (15.0, palette.graticule)] where step > span / 40 {
+            ctx.setStrokeColor(rgb(palette.ink, alpha)); ctx.setLineWidth(1.4)
+            var lon = (r.west / step).rounded(.down) * step
+            while lon <= r.east { let x = pt(lon, 0).x; ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: h)); lon += step }
+            var lat = (r.south / step).rounded(.down) * step
+            while lat <= r.north { let y = pt(0, lat).y; ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: w, y: y)); lat += step }
+            ctx.strokePath()
+        }
+
+        let landPath = path(land, close: true)
+        ctx.addPath(landPath); ctx.setFillColor(rgb(palette.land)); ctx.fillPath(using: .evenOdd)
+        ctx.addPath(path(borders, close: false))
+        ctx.setStrokeColor(rgb(palette.ink, palette.borders * 1.2)); ctx.setLineWidth(1.6); ctx.setLineJoin(.round); ctx.strokePath()
+        ctx.addPath(landPath)
+        ctx.setStrokeColor(rgb(palette.coast)); ctx.setLineWidth(2.2); ctx.strokePath()
+        return ctx.makeImage()
+    }
+
     static func render(width: Int = 4096, palette: MapPalette = .light) -> Result? {
         let height = width / 2
-        let land = loadRings("land")
-        let borders = loadRings("borders")
 
         func path(_ rings: [[CGPoint]], w: Int, h: Int, close: Bool) -> CGPath {
             let p = CGMutablePath()
