@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import Testing
 @testable import Atlas
@@ -95,5 +96,31 @@ struct FormatterTests {
     @Test func calendarsKeepTheirZone() {
         #expect(Formatters.calendar(Fixtures.amsterdam).timeZone == Fixtures.amsterdam)
         #expect(Formatters.calendar(.gmt).timeZone == .gmt)
+    }
+}
+
+struct TemperatureCurveTests {
+    @Test func warmestSitsHighestAndColdestLowest() {
+        let ys = TemperatureCurve.heights([4, 10, 7], top: 100, height: 20)
+        #expect(ys[1] < ys[2] && ys[2] < ys[0])
+        #expect(ys.allSatisfy { $0 >= 100 && $0 <= 120 })
+        #expect(abs(ys[1] - 102) < 1e-9 && abs(ys[0] - 118) < 1e-9)   // the full swing uses the row
+    }
+
+    @Test func aFlatDayStaysNearTheMiddle() {
+        let ys = TemperatureCurve.heights([6, 6.4, 6], top: 0, height: 20)
+        #expect(ys.allSatisfy { abs($0 - 10) < 1.5 })
+    }
+
+    @Test func noHoursNoLine() {
+        #expect(TemperatureCurve.heights([], top: 0, height: 16).isEmpty)
+        #expect(TemperatureCurve.path(through: []).isEmpty)
+    }
+
+    @Test func lineStaysBetweenItsPoints() {
+        let pts = [CGPoint(x: 0, y: 10), CGPoint(x: 50, y: 2), CGPoint(x: 100, y: 14)]
+        let box = TemperatureCurve.path(through: pts).boundingRect
+        #expect(box.minY >= 2 - 1e-9 && box.maxY <= 14 + 1e-9)   // no overshoot above or below
+        #expect(box.minX == 0 && box.maxX == 100)
     }
 }

@@ -250,6 +250,11 @@ private struct HourStrip: View {
                                 .font(.ui(19, weight: .light))
                                 .frame(height: 24)
                             Text(model.units.temp(h.temperature)).font(.serifScaled(18))
+                            // Room for the temperature curve, drawn across all the hours at once.
+                            Color.clear.frame(height: TemperatureCurve.rowHeight)
+                                .anchorPreference(key: TemperatureCurve.Points.self, value: .bounds) {
+                                    [.init(temperature: h.temperature, bounds: $0)]
+                                }
                             Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
                                 .font(.ui(11.5, weight: .semibold)).foregroundStyle(Theme.rain)
                         }
@@ -267,6 +272,7 @@ private struct HourStrip: View {
                                 .foregroundStyle(Theme.inkSoft)
                                 .frame(height: TypeScale.scaled(22))
                                 .lineLimit(1).fixedSize()
+                            Color.clear.frame(height: TemperatureCurve.rowHeight)
                             Text(" ").font(.ui(11.5, weight: .semibold))
                         }
                         .frame(minWidth: TypeScale.scaled(58))
@@ -275,10 +281,58 @@ private struct HourStrip: View {
                     }
                 }
             }
+            .backgroundPreferenceValue(TemperatureCurve.Points.self) { points in
+                GeometryReader { g in
+                    let rects = points.map { g[$0.bounds] }
+                    let ys = TemperatureCurve.heights(points.map(\.temperature), top: rects.first?.minY ?? 0,
+                                                      height: TemperatureCurve.rowHeight)
+                    let points = zip(rects, ys).map { CGPoint(x: $0.midX, y: $1) }
+                    TemperatureCurve.path(through: points)
+                        .stroke(Theme.inkSoft.opacity(0.5), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+                    // A dot on each hour, so the line reads as a graph and not a rule.
+                    Path { p in for c in points { p.addEllipse(in: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)) } }
+                        .fill(Theme.inkSoft)
+                }
+                .accessibilityHidden(true)
+            }
         }
         .scrollIndicators(.hidden)
         .padding(.horizontal, -24)
         .contentMargins(.horizontal, 24, for: .scrollContent)
+    }
+}
+
+/// A fine line through the hours' temperatures, so the day's rise and fall reads at a glance.
+enum TemperatureCurve {
+    static let rowHeight: CGFloat = 22
+
+    struct Point { let temperature: Double; let bounds: Anchor<CGRect> }
+
+    struct Points: PreferenceKey {
+        static let defaultValue: [Point] = []
+        static func reduce(value: inout [Point], nextValue: () -> [Point]) { value += nextValue() }
+    }
+
+    /// Where each temperature sits in a row: warmest at the top, coldest at the bottom, a flat day in the middle.
+    /// A little room is left top and bottom so the line's stroke isn't cut.
+    static func heights(_ temperatures: [Double], top: CGFloat, height: CGFloat) -> [CGFloat] {
+        guard let lo = temperatures.min(), let hi = temperatures.max() else { return [] }
+        let inset: CGFloat = 2, usable = height - 2 * inset
+        // Small swings stay small: at least 3 degrees fill the row, so a day that barely changes looks flat.
+        let span = max(hi - lo, 3), mid = (hi + lo) / 2
+        return temperatures.map { t in top + inset + usable * CGFloat(0.5 - (t - mid) / span) }
+    }
+
+    /// A smooth line through the points, curving between them without overshooting.
+    static func path(through points: [CGPoint]) -> Path {
+        var p = Path()
+        guard let first = points.first else { return p }
+        p.move(to: first)
+        for (a, b) in zip(points, points.dropFirst()) {
+            let mx = (a.x + b.x) / 2
+            p.addCurve(to: b, control1: CGPoint(x: mx, y: a.y), control2: CGPoint(x: mx, y: b.y))
+        }
+        return p
     }
 }
 
