@@ -156,3 +156,62 @@ enum UIImageShim {
         #expect(at(51.4, 7.5) > 127)     // Germany
     }
 }
+
+@Suite struct DetailMapTests {
+    /// Pack rings the way scripts/pack-coastlines.py does.
+    private func pack(_ layers: [[[(Float, Float)]]]) -> Data {
+        var d = Data("ATL1".utf8)
+        func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { d.append(contentsOf: $0) } }
+        u32(layers.count)
+        for rings in layers {
+            u32(rings.count)
+            for ring in rings {
+                u32(ring.count)
+                for p in ring {
+                    withUnsafeBytes(of: p.0.bitPattern.littleEndian) { d.append(contentsOf: $0) }
+                    withUnsafeBytes(of: p.1.bitPattern.littleEndian) { d.append(contentsOf: $0) }
+                }
+            }
+        }
+        return d
+    }
+
+    @Test func readsThePackedFormat() throws {
+        let square: [(Float, Float)] = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        let line: [(Float, Float)] = [(10, 50), (11, 51.5)]
+        let map = try #require(DetailMap.parse(pack([[square], [line], []])))
+        #expect(map.land.rings.count == 1 && map.land.rings[0].count == 4)
+        #expect(map.borders.rings[0][1] == CGPoint(x: 11, y: 51.5))
+        #expect(map.lakes.rings.isEmpty)
+        #expect(map.land.boxes[0] == CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    @Test func rejectsDamagedData() {
+        #expect(DetailMap.parse(Data("NOPE".utf8)) == nil)
+        let good = pack([[[(0, 0), (1, 1)]], [], []])
+        #expect(DetailMap.parse(good.prefix(good.count - 3)) == nil)
+    }
+
+    @Test func picksOnlyTheRingsInARegion() throws {
+        let map = try #require(DetailMap.parse(pack([[[(0, 0), (1, 0), (1, 1)], [(50, 50), (51, 50), (51, 51)]], [], []])))
+        let near = map.land.rings(in: .init(south: 49, north: 52, west: 49, east: 52))
+        #expect(near.count == 1 && near[0][0] == CGPoint(x: 50, y: 50))
+    }
+
+    @Test func bundledDataIsTheDetailedSet() throws {
+        let map = try #require(DetailMap.shared)
+        #expect(map.land.rings.reduce(0) { $0 + $1.count } > 300_000)
+        #expect(!map.borders.rings.isEmpty && !map.lakes.rings.isEmpty)
+    }
+
+    @Test func closeUpShowsLakesAsWater() {
+        // The IJsselmeer, missing from the 1:50m set, is water up close; Lelystad's polder is land.
+        let r = BaseMap.Region(south: 52.3, north: 53.0, west: 5.0, east: 6.0)
+        let mask = BaseMap.landMask(r, width: 200, height: 140)
+        func at(_ lat: Double, _ lon: Double) -> UInt8 {
+            mask[Int((53.0 - lat) / 0.7 * 140) * 200 + Int((lon - 5.0) / 1.0 * 200)]
+        }
+        #expect(at(52.75, 5.35) == 0)    // IJsselmeer
+        #expect(at(52.45, 5.65) > 127)   // Flevoland
+    }
+}

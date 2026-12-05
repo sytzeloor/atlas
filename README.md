@@ -33,7 +33,7 @@ Runs the `AtlasTests` suite (Swift Testing) on the iPad simulator; pass another 
 | Live clouds (Americas, Pacific, Asia) | [NASA GIBS](https://www.earthdata.nasa.gov/gibs), GOES-East/West and Himawari infrared, every 10 min | Open, credit NASA |
 | Live clouds (Europe, Africa) | [EUMETSAT](https://view.eumetsat.int) Meteosat 0° IR 10.8, always asked for by its newest scan time (about 75 minutes behind), since the server's untimed answer is stale | Free, credit EUMETSAT |
 | Rain on the globe | NASA GIBS, IMERG 30-minute precipitation estimate (a few hours behind real time) | Open, credit NASA |
-| Base map | [Natural Earth](https://www.naturalearthdata.com) 1:50m land and borders | Public domain |
+| Base map | [Natural Earth](https://www.naturalearthdata.com) 1:50m land and borders on the globe; 1:10m land, borders and lakes up close | Public domain |
 | Place names for tapped spots | Apple's geocoder (CoreLocation) | Part of iOS |
 
 The attribution lines live at the bottom of the forecast sheet and the Places sheet.
@@ -48,5 +48,5 @@ The attribution lines live at the bottom of the forecast sheet and the Places sh
 - `Atlas/Views` – SwiftUI screens: globe, forecast sheet, places and settings
 - `Atlas/AppModel.swift` – app state, saved places, dropped pins, refresh loop
 - `AtlasTests` – unit tests
-- `scripts/test.sh` – run the tests; `scripts/make-icon.swift` – draws the app icon from the Natural Earth data
+- `scripts/test.sh` – run the tests; `scripts/make-icon.swift` – draws the app icon from the Natural Earth data; `scripts/pack-coastlines.py` – packs the 1:10m GeoJSON into `coast10m.bin`
 - `design/` – the HTML design explorations

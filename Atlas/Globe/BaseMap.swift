@@ -59,10 +59,16 @@ enum BaseMap {
             ctx.strokePath()
         }
 
-        let landPath = path(land, close: true)
+        // Close in, the 1:10m coastlines, borders and lakes; the 1:50m set if they are missing.
+        let detail = DetailMap.shared
+        let landPath = path(detail?.land.rings(in: r) ?? land, close: true)
         ctx.addPath(landPath); ctx.setFillColor(rgb(palette.land)); ctx.fillPath(using: .evenOdd)
-        ctx.addPath(path(borders, close: false))
+        let lakePath = path(detail?.lakes.rings(in: r) ?? [], close: true)
+        ctx.addPath(lakePath); ctx.setFillColor(rgb(palette.sea)); ctx.fillPath(using: .evenOdd)
+        ctx.addPath(path(detail?.borders.rings(in: r) ?? borders, close: false))
         ctx.setStrokeColor(rgb(palette.ink, palette.borders * 1.2)); ctx.setLineWidth(1.6); ctx.setLineJoin(.round); ctx.strokePath()
+        ctx.addPath(lakePath)
+        ctx.setStrokeColor(rgb(palette.coast)); ctx.setLineWidth(1.6); ctx.strokePath()
         ctx.addPath(landPath)
         ctx.setStrokeColor(rgb(palette.coast)); ctx.setLineWidth(2.2); ctx.strokePath()
         return ctx.makeImage()
@@ -134,12 +140,17 @@ enum BaseMap {
                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
             m.translateBy(x: 0, y: CGFloat(height)); m.scaleBy(x: 1, y: -1)
             let w = CGFloat(width), h = CGFloat(height)
-            let p = CGMutablePath()
-            for ring in land where ring.count > 1 {
-                p.addLines(between: ring.map { CGPoint(x: ($0.x - r.west) / (r.east - r.west) * w, y: (r.north - $0.y) / (r.north - r.south) * h) })
-                p.closeSubpath()
+            func path(_ rings: [[CGPoint]]) -> CGPath {
+                let p = CGMutablePath()
+                for ring in rings where ring.count > 1 {
+                    p.addLines(between: ring.map { CGPoint(x: ($0.x - r.west) / (r.east - r.west) * w, y: (r.north - $0.y) / (r.north - r.south) * h) })
+                    p.closeSubpath()
+                }
+                return p
             }
-            m.addPath(p); m.setFillColor(gray: 1, alpha: 1); m.fillPath(using: .evenOdd)
+            let detail = DetailMap.shared
+            m.addPath(path(detail?.land.rings(in: r) ?? land)); m.setFillColor(gray: 1, alpha: 1); m.fillPath(using: .evenOdd)
+            m.addPath(path(detail?.lakes.rings(in: r) ?? [])); m.setFillColor(gray: 0, alpha: 1); m.fillPath(using: .evenOdd)
         }
         return mask
     }
