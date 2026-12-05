@@ -140,3 +140,32 @@ struct CoverageGapTests {
         #expect(grid[4] == 0.1)
     }
 }
+
+/// The last close-up map is kept on disk to show at once on the next launch.
+struct PatchStoreTests {
+    private func store() -> PatchStore {
+        PatchStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("atlas-patches-\(UUID().uuidString)"))
+    }
+
+    private func picture() -> CGImage {
+        var r = Raster(width: 40, height: 20)
+        for y in 0..<20 { for x in 0..<40 { r.set(x, y, x < 20 ? 200 : 30, 120, 60, alpha: 1) } }
+        return r.makeImage()!
+    }
+
+    @Test func keepsThePictureRegionAndKind() throws {
+        let s = store()
+        let region = BaseMap.Region(south: 51.9, north: 52.8, west: 4.1, east: 5.7)
+        s.save(picture(), region: region, street: true, tag: "light-v3")
+        let kept = try #require(s.load(tag: "light-v3"))
+        #expect(kept.region == region && kept.street)
+        #expect(kept.image.width == 40 && kept.image.height == 20)
+    }
+
+    @Test func eachAppearanceKeepsItsOwn() {
+        let s = store()
+        s.save(picture(), region: .init(south: 0, north: 1, west: 0, east: 1), street: false, tag: "light-v3")
+        #expect(s.load(tag: "dark-v3") == nil)
+        #expect(s.load(tag: "light-v2") == nil)
+    }
+}

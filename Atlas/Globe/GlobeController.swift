@@ -115,6 +115,7 @@ final class GlobeController: NSObject {
         let mapNode = SCNNode(geometry: Self.shell(radius: CGFloat(Self.mapRadius), border: true))
         mapNode.renderingOrder = 1
         mapPatch = Patch(node: mapNode)
+        mapPatch.store = .standard
 
         overlay = SCNNode(geometry: Self.shell(radius: 1.0016, border: false))
         overlay.renderingOrder = 2
@@ -246,6 +247,13 @@ final class GlobeController: NSObject {
 
     /// Drop the close-zoom patch (for example after switching light and dark); it is redrawn when needed.
     func invalidateDetail() { mapPatch.invalidate() }
+
+    /// Names the kind of close-up map being drawn (light or dark), so the one kept on disk from
+    /// last time is only shown again when it matches.
+    var detailTag: String {
+        get { mapPatch.tag }
+        set { if newValue != mapPatch.tag { mapPatch.tag = newValue; mapPatch.invalidate() } }
+    }
 
     /// Drop the sharp clouds or rain (new data, or another layer); they are fetched again when needed.
     func invalidateOverlayDetail() { weatherPatch.invalidate() }
@@ -656,12 +664,16 @@ final class GlobeController: NSObject {
         private var pending = false
         private var generation = 0
         private var lastTry: (region: BaseMap.Region, at: Date)?
+        /// Where the last drawn patch is kept between launches, and under which name; nil keeps nothing.
+        var store: PatchStore?
+        var tag = ""
+        private var triedStore = false
 
         init(node: SCNNode) { self.node = node; node.opacity = 0 }
 
         func invalidate() {
             generation += 1
-            region = nil; pending = false; lastTry = nil; street = false
+            region = nil; pending = false; lastTry = nil; street = false; triedStore = false
         }
 
         /// True when the wanted area has moved away from (or zoomed past) what this patch covers.
@@ -685,12 +697,28 @@ final class GlobeController: NSObject {
             guard let render else { return }
             pending = true
             lastTry = (want, Date())
-            let generation = self.generation
+            let generation = self.generation, tag = self.tag
+            // The first time, try the patch kept from last time: it shows at once if it still fits the view.
+            let kept = region == nil && !triedStore ? store : nil
+            triedStore = true
             Task { [weak self] in
+                if let kept, let entry = await Task.detached(priority: .userInitiated, operation: { kept.load(tag: tag) }).value {
+                    guard let self, generation == self.generation else { return }
+                    if !self.differs(entry.region, want) {
+                        self.pending = false
+                        self.show(entry.image, entry.region); self.street = entry.street
+                        return
+                    }
+                }
                 let image = await render(want, width, height, scale)
                 guard let self, generation == self.generation else { return }
                 self.pending = false
-                if let image { self.show(image.image, want); self.street = image.street }
+                guard let image else { return }
+                self.show(image.image, want); self.street = image.street
+                if let store = self.store {
+                    let picture = image.image, street = image.street
+                    Task.detached(priority: .utility) { store.save(picture, region: want, street: street, tag: tag) }
+                }
             }
         }
 

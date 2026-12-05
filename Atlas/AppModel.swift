@@ -111,6 +111,7 @@ final class AppModel {
         }
         if defaults.object(forKey: Self.nightKey) != nil { showNight = defaults.bool(forKey: Self.nightKey) }
         globe.onTap = { [weak self] lat, lon in self?.inspect(latitude: lat, longitude: lon) }
+        globe.detailTag = Self.detailTag(dark: dark)
         globe.detailRenderer = { [weak self] region, width, height, scale in
             let dark = self?.dark == true
             let palette: MapPalette = dark ? .dark : .light
@@ -231,11 +232,14 @@ final class AppModel {
 
     // MARK: Appearance
 
+    /// The name the close-up map is kept under between launches: one per appearance and map style.
+    static func detailTag(dark: Bool) -> String { "\(dark ? "dark" : "light")-v\(BaseMap.Result.version)" }
+
     /// Follow light or dark mode: the globe gets its own base map for each.
     func setAppearance(dark: Bool) {
         guard dark != self.dark || baseCache.isEmpty else { return }
         self.dark = dark
-        globe.invalidateDetail()
+        globe.detailTag = Self.detailTag(dark: dark)
         stopLapse(reload: false)   // its frames were drawn for the other palette
         if started { Task { await loadLayer() } }
         if baseCache[dark] == nil { globe.setSea(dark ? MapPalette.dark.sea : MapPalette.light.sea) }
