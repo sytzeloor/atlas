@@ -223,6 +223,7 @@ final class GlobeController: NSObject {
 
     /// Swap the overlay at once, for the frames of a time-lapse.
     func setOverlayFrame(_ image: CGImage) {
+        shownOverlay = image
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         overlay.opacity = 1
@@ -230,7 +231,12 @@ final class GlobeController: NSObject {
         SCNTransaction.commit()
     }
 
+    /// The overlay picture last asked for, so asking again for the same one doesn't fade it out and back in.
+    @ObservationIgnored private var shownOverlay: CGImage?
+
     func setOverlay(_ image: CGImage?) {
+        if image === shownOverlay { return }
+        shownOverlay = image
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.25
         overlay.opacity = 0

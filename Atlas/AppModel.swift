@@ -82,6 +82,8 @@ final class AppModel {
     @ObservationIgnored private var layerCache: [String: (image: CGImage, at: Date)] = [:]
     /// The world overlays kept on disk between launches while current.
     @ObservationIgnored var layerStore: LayerStore = .standard
+    /// Layers fed by Open-Meteo wait a while before asking again after it refused, keeping what they show.
+    @ObservationIgnored private var layerPausedUntil: [GlobeLayer: Date] = [:]
     @ObservationIgnored private var landMask: [UInt8]?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var dark = false
@@ -523,8 +525,13 @@ final class AppModel {
         guard lapse == nil else { return }
         let layer = self.layer, dark = self.dark
         let key = "\(layer)-\(dark)"
-        if let cached = layerCache[key], Date().timeIntervalSince(cached.at) < layer.lifetime {
+        let paused = layerPausedUntil[layer].map { Date() < $0 } ?? false
+        if let cached = layerCache[key], paused || Date().timeIntervalSince(cached.at) < layer.lifetime {
             globe.setOverlay(cached.image); stamp(layer, cached.at); applied(key, cached.at); return
+        }
+        if paused {
+            // Nothing of this layer to show: clear the last one's picture rather than leave it under this name.
+            globe.setOverlay(nil); layerStamp = "Open-Meteo is busy, trying later"; return
         }
         if loadingLayer == key { return }
         loadingLayer = key
@@ -549,6 +556,8 @@ final class AppModel {
             case .wind: made = try await Overlays.wind(dark: dark)
             }
             let image = made.image, at = made.at, now = Date()
+            // An older grid standing in: Open-Meteo refused just now, so give it a rest.
+            if now.timeIntervalSince(at) > layer.lifetime { layerPausedUntil[layer] = now.addingTimeInterval(15 * 60) }
             // Old textures of other layers are fetched again anyway once stale; don't keep 8 MB each around.
             layerCache = layerCache.filter { k, v in
                 guard let l = GlobeLayer.allCases.first(where: { k.hasPrefix("\($0)-") }) else { return false }
@@ -558,7 +567,9 @@ final class AppModel {
             Task.detached(priority: .utility) { store.save(image, as: key, madeAt: at) }
             if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, at); applied(key, at) }
         } catch {
+            if (error as? OpenMeteo.Failure) == .rateLimited { layerPausedUntil[layer] = Date().addingTimeInterval(15 * 60) }
             guard self.layer == layer else { return }
+            if layerCache[key] == nil && lapse == nil { globe.setOverlay(nil) }
             layerStamp = (error as? OpenMeteo.Failure) == .rateLimited
                 ? "Open-Meteo is busy, trying later" : "Couldn't load \(layer.title.lowercased())"
         }
