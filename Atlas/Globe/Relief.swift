@@ -50,8 +50,25 @@ enum Relief {
             ctx.interpolationQuality = .none
             ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        return HeightField(region: .world, width: w, height: h, metres: bytes.map(decode))
+        return HeightField(region: .world, width: w, height: h, metres: easedAtPoles(bytes.map(decode), width: w, height: h))
     }()
+
+    /// The terrain tiles stop at 85°, so the bundled grid repeats that row up to the pole and each meridian
+    /// carries its own height there: a pinwheel on the globe. Ease those rows toward their average instead.
+    static func easedAtPoles(_ metres: [Float], width w: Int, height h: Int, from start: Double = 81, to end: Double = 87) -> [Float] {
+        var out = metres
+        for y in 0..<h {
+            let lat = abs(90 - (Double(y) + 0.5) / Double(h) * 180)
+            let k = Float(smoothstep(start, end, lat))
+            guard k > 0 else { continue }
+            let row = y * w
+            var sum: Float = 0
+            for x in 0..<w { sum += metres[row + x] }
+            let mean = sum / Float(w)
+            for x in 0..<w { out[row + x] = metres[row + x] * (1 - k) + mean * k }
+        }
+        return out
+    }
 
     /// The bundled grid's bytes: 0–127 sea, deepest first; 128–255 land, highest last, in square-root steps.
     static func decode(_ b: UInt8) -> Float {
@@ -96,15 +113,35 @@ enum Relief {
         return (1 - log(tan(l) + 1 / cos(l)) / .pi) / 2
     }
 
+    /// Decoded tiles, so panning about close in reuses the heights it already has instead of fetching and
+    /// decoding the same tiles again. Each tile is 256 KB of heights; NSCache lets them go under memory pressure.
+    final class TileCache: @unchecked Sendable {
+        static let shared = TileCache()
+        private final class Box { let heights: [Float]; init(_ h: [Float]) { heights = h } }
+        private let cache: NSCache<NSString, Box> = {
+            let c = NSCache<NSString, Box>()
+            c.totalCostLimit = 48 << 20
+            return c
+        }()
+        func heights(_ key: String) -> [Float]? { cache.object(forKey: key as NSString)?.heights }
+        func store(_ heights: [Float], for key: String) {
+            cache.setObject(Box(heights), forKey: key as NSString, cost: heights.count * MemoryLayout<Float>.size)
+        }
+    }
+
     private static func tiles(_ r: BaseMap.Region, zoom z: Int, width w: Int, height h: Int) async -> HeightField? {
         let range = tileRange(r, zoom: z)
         let decoded: [String: [Float]] = await withTaskGroup(of: (String, [Float]?).self) { group in
             for x in range.xs { for y in range.ys {
                 group.addTask {
-                    guard let url = URL(string: "\(tileURL)/\(z)/\(x)/\(y).png"),
+                    let key = "\(z)/\(x)/\(y)"
+                    if let kept = TileCache.shared.heights(key) { return ("\(x)/\(y)", kept) }
+                    guard let url = URL(string: "\(tileURL)/\(key).png"),
                           let (data, resp) = try? await URLSession.shared.data(from: url),
-                          (resp as? HTTPURLResponse)?.statusCode == 200 else { return ("\(x)/\(y)", nil) }
-                    return ("\(x)/\(y)", decodeTile(data))
+                          (resp as? HTTPURLResponse)?.statusCode == 200,
+                          let heights = decodeTile(data) else { return ("\(x)/\(y)", nil) }
+                    TileCache.shared.store(heights, for: key)
+                    return ("\(x)/\(y)", heights)
                 }
             } }
             var out: [String: [Float]] = [:]
@@ -173,7 +210,9 @@ enum Relief {
         var out = [Float](repeating: 0, count: w * h)
         for y in 0..<h {
             let lat = f.region.north - (Double(y) + 0.5) / Double(h) * latSpan
-            let dxM = Float(max(lonSpan / Double(w) * 111_320 * cos(lat * .pi / 180), 1))
+            // Toward the poles the columns crowd together; past about 70° treat them as no narrower than a
+            // third of a row, or tiny differences across a column become steep slopes and the pole a starburst.
+            let dxM = Float(max(lonSpan / Double(w) * 111_320 * cos(lat * .pi / 180), dyM / 3, 1))
             let ym = max(y - 1, 0), yp = min(y + 1, h - 1)
             for x in 0..<w {
                 let xm = max(x - 1, 0), xp = min(x + 1, w - 1)

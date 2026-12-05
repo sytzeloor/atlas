@@ -68,13 +68,19 @@ struct LocalField: Sendable {
         return c.url!
     }
 
-    /// The field for a region, shared between the temperature and wind layers for ten minutes.
+    /// How much wider than asked a field is fetched, so panning a little way stays inside it.
+    static let margin = 1.5
+
+    /// A field covering a region, shared between the temperature and wind layers for ten minutes. It is fetched
+    /// a little wider than asked, and any kept field that covers the region at about its scale serves again:
+    /// Open-Meteo counts each of the grid's 121 points against its daily allowance.
     static func load(_ r: BaseMap.Region, now: Date = .now) async throws -> LocalField {
         if let hit = await Cache.shared.field(for: r, now: now) { return hit }
-        var request = URLRequest(url: url(r)); request.timeoutInterval = 20
+        let wide = r.widened(by: margin)
+        var request = URLRequest(url: url(wide)); request.timeoutInterval = 20
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OpenMeteo.Failure.badResponse }
-        let field = try parse(data, region: r)
+        try OpenMeteo.check(response)
+        let field = try parse(data, region: wide)
         await Cache.shared.store(field, now: now)
         return field
     }
@@ -84,8 +90,13 @@ struct LocalField: Sendable {
         static let lifetime: TimeInterval = 10 * 60
         private var entries: [(field: LocalField, at: Date)] = []
 
+        /// A fresh field that covers the region and is no more than about twice as wide, so its grid
+        /// is still fine enough there.
         func field(for r: BaseMap.Region, now: Date = .now) -> LocalField? {
-            entries.first { $0.field.region == r && now.timeIntervalSince($0.at) < Self.lifetime }?.field
+            entries.first { e in
+                now.timeIntervalSince(e.at) < Self.lifetime && e.field.region.covers(r)
+                    && (e.field.region.north - e.field.region.south) <= (r.north - r.south) * 2.3 + 1e-9
+            }?.field
         }
 
         func store(_ f: LocalField, now: Date = .now) {

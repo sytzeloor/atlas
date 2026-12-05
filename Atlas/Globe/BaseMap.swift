@@ -13,7 +13,7 @@ enum BaseMap {
         static let maskWidth = 1440, maskHeight = 720
 
         /// Bump when the drawing changes, so a kept copy from before is drawn again.
-        static let version = 2
+        static let version = 3
 
         private static func url(_ dark: Bool, _ ext: String) -> URL? {
             FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
@@ -36,6 +36,17 @@ enum BaseMap {
             CGImageDestinationAddImage(dest, texture, nil)
             guard CGImageDestinationFinalize(dest) else { return }
             try? Data(landMask).write(to: maskURL, options: .atomic)
+            Self.removeOldVersions()
+        }
+
+        /// Maps kept by an earlier version of the drawing are never read again; don't leave them on disk.
+        static func removeOldVersions() {
+            let fm = FileManager.default
+            guard let dir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                  let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+            for name in names where name.hasPrefix("base-v") && !name.hasPrefix("base-v\(version)-") {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
         }
     }
 
@@ -46,6 +57,18 @@ enum BaseMap {
         /// The part inside the map's edges (patches near the date line are cut there).
         var clamped: Region {
             Region(south: max(south, -90), north: min(north, 90), west: max(west, -180), east: min(east, 180))
+        }
+
+        /// Whether this region holds all of another.
+        func covers(_ r: Region) -> Bool {
+            south <= r.south + 1e-9 && north >= r.north - 1e-9 && west <= r.west + 1e-9 && east >= r.east - 1e-9
+        }
+
+        /// The same centre, `factor` times as wide and tall, kept inside the map's edges.
+        func widened(by factor: Double) -> Region {
+            let lat = (north - south) * (factor - 1) / 2, lon = (east - west) * (factor - 1) / 2
+            return Region(south: max(south - lat, -89.9), north: min(north + lat, 89.9),
+                          west: max(west - lon, -180), east: min(east + lon, 180))
         }
     }
 

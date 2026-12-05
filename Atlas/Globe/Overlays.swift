@@ -231,8 +231,9 @@ enum Overlays {
 
     // MARK: Temperature
 
-    static func temperature(landMask: [UInt8]?) async throws -> CGImage {
-        let grid = try await OpenMeteo.temperatureGrid()
+    static func temperature(landMask: [UInt8]?, cache: GridCache = .standard) async throws -> CGImage {
+        let grid = try await cache.value("temperature", maxAge: GlobeLayer.temperature.lifetime,
+                                         fetch: OpenMeteo.temperatureGridData, parse: OpenMeteo.parseGrid)
         return try await Task.detached(priority: .userInitiated) {
             let w = BaseMap.Result.maskWidth, h = BaseMap.Result.maskHeight
             var out = Raster(width: w, height: h)
@@ -257,9 +258,9 @@ enum Overlays {
     }
 
     /// Close-zoom temperature from a local field, tinted like the world layer and masked by the
-    /// coastline drawn at the patch's own scale.
-    static func temperaturePatch(_ f: LocalField, size: Int = 512) -> CGImage? {
-        let r = f.region
+    /// coastline drawn at the patch's own scale. `region` is the area drawn; by default all the field covers.
+    static func temperaturePatch(_ f: LocalField, region: BaseMap.Region? = nil, size: Int = 512) -> CGImage? {
+        let r = region ?? f.region
         var out = Raster(width: size, height: size, region: r)
         let mask = BaseMap.landMask(r, width: size, height: size)
         for y in 0..<size {
@@ -274,8 +275,9 @@ enum Overlays {
 
     // MARK: Wind
 
-    static func wind(dark: Bool) async throws -> CGImage {
-        let grid = try await OpenMeteo.windGrid()
+    static func wind(dark: Bool, cache: GridCache = .standard) async throws -> CGImage {
+        let grid = try await cache.value("wind", maxAge: GlobeLayer.wind.lifetime,
+                                         fetch: OpenMeteo.windGridData, parse: OpenMeteo.parseWindGrid)
         return try await Task.detached(priority: .userInitiated) {
             guard let image = windImage(grid, dark: dark) else { throw OpenMeteo.Failure.badResponse }
             return image
@@ -291,10 +293,11 @@ enum Overlays {
 
     /// Close-zoom wind from a local field. Streaks are spaced and sized to the region, so they look
     /// the same on screen as the world layer's do from afar.
-    static func windPatch(_ f: LocalField, dark: Bool, size: Int = 1024) -> CGImage? {
-        let spacing = (f.region.north - f.region.south) / 16
-        return windImage(sample: f.wind, region: f.region, width: size, height: size, dark: dark,
-                         seeds: streakSeeds(in: f.region, spacing: spacing), degreesPerKmh: 0.011 * spacing / 3)
+    static func windPatch(_ f: LocalField, region: BaseMap.Region? = nil, dark: Bool, size: Int = 1024) -> CGImage? {
+        let r = region ?? f.region
+        let spacing = (r.north - r.south) / 16
+        return windImage(sample: f.wind, region: r, width: size, height: size, dark: dark,
+                         seeds: streakSeeds(in: r, spacing: spacing), degreesPerKmh: 0.011 * spacing / 3)
     }
 
     static func windImage(sample: (Double, Double) -> (u: Double, v: Double), region r: BaseMap.Region,

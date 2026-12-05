@@ -2,9 +2,23 @@ import Foundation
 
 /// Open-Meteo: free for non-commercial use, data under CC BY 4.0. https://open-meteo.com
 enum OpenMeteo {
-    enum Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
         case badResponse
-        var errorDescription: String? { "The forecast service didn't answer. Check your connection and try again." }
+        /// Open-Meteo's free allowance for this network is used up for now (HTTP 429).
+        case rateLimited
+        var errorDescription: String? {
+            switch self {
+            case .badResponse: return "The forecast service didn't answer. Check your connection and try again."
+            case .rateLimited: return "The forecast service is busy with this network's requests for now. Atlas will try again later."
+            }
+        }
+    }
+
+    /// Throws unless the answer is a plain 200.
+    static func check(_ response: URLResponse) throws {
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 429 { throw Failure.rateLimited }
+        guard status == 200 else { throw Failure.badResponse }
     }
 
     // MARK: Weather now, for many places at once
@@ -24,7 +38,7 @@ enum OpenMeteo {
             .init(name: "current", value: "temperature_2m,weather_code,is_day"),
         ]
         let (data, response) = try await URLSession.shared.data(from: c.url!)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        try check(response)
         return try parseNow(data)
     }
 
@@ -62,7 +76,7 @@ enum OpenMeteo {
             .init(name: "timezone", value: "auto"),
         ]
         let (data, response) = try await URLSession.shared.data(from: c.url!)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        try check(response)
         return data
     }
 
@@ -216,15 +230,20 @@ enum OpenMeteo {
         }
     }
 
-    static func temperatureGrid() async throws -> Grid {
+    static func temperatureGrid() async throws -> Grid { try parseGrid(try await temperatureGridData()) }
+
+    /// The raw answer for the temperature grid, so it can be kept a while.
+    static func temperatureGridData() async throws -> Data {
         var lats: [String] = [], lons: [String] = []
         for la in Grid.lats { for lo in Grid.lons { lats.append(String(Int(la))); lons.append(String(Int(lo))) } }
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         c.queryItems = [.init(name: "latitude", value: lats.joined(separator: ",")),
                         .init(name: "longitude", value: lons.joined(separator: ",")),
                         .init(name: "current", value: "temperature_2m")]
-        let (data, _) = try await URLSession.shared.data(from: c.url!)
-        return try parseGrid(data)
+        var request = URLRequest(url: c.url!); request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try check(response)
+        return data
     }
 
     static func parseGrid(_ data: Data) throws -> Grid {
@@ -271,7 +290,10 @@ extension OpenMeteo {
         }
     }
 
-    static func windGrid() async throws -> WindGrid {
+    static func windGrid() async throws -> WindGrid { try parseWindGrid(try await windGridData()) }
+
+    /// The raw answer for the wind grid, so it can be kept a while.
+    static func windGridData() async throws -> Data {
         var lats: [String] = [], lons: [String] = []
         for la in WindGrid.lats { for lo in WindGrid.lons { lats.append(String(Int(la))); lons.append(String(Int(lo))) } }
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
@@ -280,8 +302,8 @@ extension OpenMeteo {
                         .init(name: "current", value: "wind_speed_10m,wind_direction_10m")]
         var request = URLRequest(url: c.url!); request.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
-        return try parseWindGrid(data)
+        try check(response)
+        return data
     }
 
     static func parseWindGrid(_ data: Data) throws -> WindGrid {

@@ -61,6 +61,8 @@ final class AppModel {
     var nearby: [Int32: OpenMeteo.Now] = [:]
     @ObservationIgnored private var nearbyAt: [Int32: Date] = [:]
     @ObservationIgnored private var nearbyTask: Task<Void, Never>?
+    /// After the forecast service says this network has asked too much, towns wait until then before asking again.
+    @ObservationIgnored private(set) var nearbyPausedUntil: Date?
 
     /// How temperatures, wind and rain are shown. Follows the region until the user picks.
     var units: Units = .metric {
@@ -406,6 +408,7 @@ final class AppModel {
         nearbyTask?.cancel()
         guard let cities = globe.cities else { return }
         let now = Date()
+        if let until = nearbyPausedUntil, now < until { return }
         let missing = indexes.filter { i in nearbyAt[i].map { now.timeIntervalSince($0) > 20 * 60 } ?? true }
         guard !missing.isEmpty else { return }
         nearbyTask = Task { [weak self] in
@@ -414,7 +417,16 @@ final class AppModel {
             let batch = Array(missing.prefix(60))
             let points = batch.map { (lat: cities.all[Int($0)].latitude, lon: cities.all[Int($0)].longitude) }
             for i in batch { self.nearbyAt[i] = Date() }   // don't ask again while this is under way
-            guard let found = try? await OpenMeteo.now(at: points), found.count == batch.count else {
+            let found: [OpenMeteo.Now]
+            do {
+                found = try await OpenMeteo.now(at: points)
+            } catch {
+                for i in batch { self.nearbyAt[i] = nil }
+                // Every town asked for counts against the daily allowance: stop asking for a while.
+                if (error as? OpenMeteo.Failure) == .rateLimited { self.nearbyPausedUntil = Date().addingTimeInterval(15 * 60) }
+                return
+            }
+            guard found.count == batch.count else {
                 for i in batch { self.nearbyAt[i] = nil }
                 return
             }
@@ -529,7 +541,9 @@ final class AppModel {
             layerCache[key] = (image, now)
             if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
         } catch {
-            if self.layer == layer { layerStamp = "Couldn't load \(layer.title.lowercased())" }
+            guard self.layer == layer else { return }
+            layerStamp = (error as? OpenMeteo.Failure) == .rateLimited
+                ? "Open-Meteo is busy, trying later" : "Couldn't load \(layer.title.lowercased())"
         }
     }
 
@@ -553,12 +567,13 @@ final class AppModel {
             // The world layer comes from a 15° grid; up close, fetch a fine grid for the area in view.
             globe.overlayDetailRenderer = { region in
                 guard let field = try? await LocalField.load(region) else { return nil }
-                return await Task.detached(priority: .userInitiated) { Overlays.temperaturePatch(field) }.value
+                // The field may be one kept from nearby, wider than the patch: draw just the patch's region.
+                return await Task.detached(priority: .userInitiated) { Overlays.temperaturePatch(field, region: region) }.value
             }
         case .wind:
             globe.overlayDetailRenderer = { region in
                 guard let field = try? await LocalField.load(region) else { return nil }
-                return await Task.detached(priority: .userInitiated) { Overlays.windPatch(field, dark: dark) }.value
+                return await Task.detached(priority: .userInitiated) { Overlays.windPatch(field, region: region, dark: dark) }.value
             }
         }
     }
