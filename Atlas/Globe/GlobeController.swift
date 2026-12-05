@@ -552,11 +552,14 @@ final class GlobeController: NSObject {
 
         // On a long flight the patches belong to where it left; let them go at once rather than hang as a square.
         let shown = distance < Self.detailBelow + 0.2 && flight?.peak == nil
-        let street = shown && mapPatch.region != nil && mapPatch.street
+        // Zoomed out past what a patch covers, it would hang as a square until the next is drawn: hide it.
+        let viewSpan = degreesPerPoint * Double(view.bounds.height)
+        func covers(_ p: Patch) -> Bool { (p.region.map { $0.north - $0.south } ?? 0) > min(viewSpan, 80) * 0.95 }
+        let street = shown && mapPatch.region != nil && mapPatch.street && covers(mapPatch)
         if street != showsStreetMap { showsStreetMap = street }
         let k = min(1, dt * (flight?.peak != nil ? 14 : 7))
-        fade(mapPatch.node, to: shown && mapPatch.region != nil ? 1 : 0, k)
-        let sharpWeather = shown && weatherPatch.region != nil
+        fade(mapPatch.node, to: shown && mapPatch.region != nil && covers(mapPatch) ? 1 : 0, k)
+        let sharpWeather = shown && weatherPatch.region != nil && covers(weatherPatch)
         fade(weatherPatch.node, to: sharpWeather ? 1 : 0, k)
         fade(overlayHolder, to: sharpWeather ? 0 : 1, k)
     }

@@ -2,7 +2,7 @@
 
 A globe-first weather app for iPhone and iPad, in a calm printed-atlas style. Free, no accounts, no API keys.
 
-Atlas opens on the whole globe and flies in to where you are. Picking another place far away rises up over the globe, turns, and comes down on it. The globe is drawn in shaded relief: mountains lit from the north-west and seas that deepen in colour. Towns and cities are named as you zoom in, more and smaller ones the closer you get; once the view is a few hundred kilometres across, each shows its weather right now. Closer still (down to about 40 km each way) the map becomes Apple Maps, with roads, woods and villages, and the weather sits beside each town.
+Atlas opens on the whole globe and flies in to where you are. Picking another place far away rises up over the globe, turns, and comes down on it. The globe is drawn in shaded relief: mountains lit from the north-west and seas that deepen in colour. Towns show their weather right now beside a small dot, more and smaller ones the closer you zoom. Closer still (down to about 40 km each way) the map becomes Apple Maps, with roads, woods and villages, and the weather sits beside each town.
 
 Spin the globe and switch between live clouds, rain, temperature and wind, each with a small key in the corner. Play back the last three hours of clouds, or the latest hours of satellite rain, and scrub through them. Pinch or double-tap to zoom in on any place; clouds and rain sharpen as you get closer. The night side of the earth is shaded where the sun has set. Tap anywhere on the globe to see its forecast, and keep it as one of your places if you like.
 

@@ -56,12 +56,10 @@ final class AppModel {
     @ObservationIgnored private var lapseTask: Task<Void, Never>?
     var showPlaces = false
 
-    /// The weather right now in towns on screen, when zoomed in close, by index into the globe's cities.
+    /// The weather right now in the towns on screen, by index into the globe's cities.
     var nearby: [Int32: OpenMeteo.Now] = [:]
     @ObservationIgnored private var nearbyAt: [Int32: Date] = [:]
     @ObservationIgnored private var nearbyTask: Task<Void, Never>?
-    /// Show the weather in the towns on screen once the view is at most this many kilometres across.
-    static let nearbyBelowKilometres = 900
 
     /// How temperatures, wind and rain are shown. Follows the region until the user picks.
     var units: Units = .metric {
@@ -365,7 +363,7 @@ final class AppModel {
     /// The towns now named on screen; once things settle, fetch the weather for those not known lately.
     func wantNearby(_ indexes: [Int32]) {
         nearbyTask?.cancel()
-        guard globe.viewKilometres <= Self.nearbyBelowKilometres, let cities = globe.cities else { return }
+        guard let cities = globe.cities else { return }
         let now = Date()
         let missing = indexes.filter { i in nearbyAt[i].map { now.timeIntervalSince($0) > 20 * 60 } ?? true }
         guard !missing.isEmpty else { return }

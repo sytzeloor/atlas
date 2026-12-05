@@ -216,8 +216,6 @@ struct GlobeLabels: View {
         }
     }
 
-    private var close: Bool { model.globe.viewKilometres <= AppModel.nearbyBelowKilometres }
-
     private func tap(_ item: Item) {
         switch item.kind {
         case .place(let p): model.select(p)
@@ -315,8 +313,6 @@ struct GlobeLabels: View {
         let selected = model.selected?.id
         let ordered = model.places.sorted { ($0.id == selected ? 0 : 1) < ($1.id == selected ? 0 : 1) }
         let screen = CGRect(x: 0, y: topInset, width: size.width, height: max(size.height - topInset, 0))
-        let showWeather = close
-        let street = model.globe.showsStreetMap
         var boxes: [CGRect] = []
         var items: [Item] = []
         var placePoints: [CGPoint] = []
@@ -348,44 +344,28 @@ struct GlobeLabels: View {
             boxes.append(CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10))
             placePoints.append(point)
             items.append(Item(id: p.id.uuidString, kind: .place(p), point: point, offset: offset, selected: isSel,
-                              text: forecast == nil || !showWeather ? p.name + (forecast.map { " " + model.units.temp($0.current.temperature) } ?? "") : p.name,
-                              weather: showWeather ? weather : nil, rank: 0))
+                              text: p.name, weather: weather, rank: 0))
         }
 
         guard let cities = model.globe.cities else { return (items, []) }
         let placeNames = Set(model.places.map(\.name))
-        let limit = size.width > 600 ? 40 : 26
+        // Towns are not named, only their weather now, beside a small dot: the same at every zoom, on the
+        // atlas map and on the street map (which names towns itself, to the right of its dots).
+        let limit = size.width > 600 ? 28 : 18
         var shown = 0
         for cp in model.globe.cityPoints where shown < limit {
-            guard screen.insetBy(dx: 6, dy: 6).contains(cp.point) else { continue }
             let city = cities.all[Int(cp.index)]
             // The user's own place stands for the town it is in.
             if placeNames.contains(city.name) || placePoints.contains(where: { hypot($0.x - cp.point.x, $0.y - cp.point.y) < 18 }) { continue }
-            let rank = city.isCapital || city.population >= 1_000_000 ? 1 : city.population >= 80_000 ? 2 : 3
-            let weather = showWeather ? model.nearby[cp.index] : nil
-            if street {
-                // Only a weather chip, just left of the town's own dot: the street map names it on the right.
-                // A town still loading keeps its place.
-                guard shown < 18 else { break }
-                let chip = CGRect(x: cp.point.x - 56, y: cp.point.y - 9, width: 50, height: 18)
-                guard screen.contains(chip), !boxes.contains(where: { $0.intersects(chip) }) else { continue }
-                boxes.append(chip)
-                shown += 1
-                wanted.append(cp.index)
-                guard weather != nil else { continue }
-                items.append(Item(id: "c\(cp.index)", kind: .city(cp.index, city), point: cp.point, offset: CGSize(width: -26.5, height: 0),
-                                  selected: false, text: "", weather: weather, rank: rank))
-                continue
-            }
-            let w = Self.width(city.name, rank: rank, weather: weather != nil, selected: false)
-            let dot = CGRect(x: cp.point.x - 4, y: cp.point.y - 4, width: 8, height: 8)
-            guard !boxes.contains(where: { $0.intersects(dot) }) else { continue }
-            guard let offset = place(cp.point, w: w, h: rank == 1 ? 16 : 14, strict: true) else { continue }
-            boxes.append(dot)
+            let chip = CGRect(x: cp.point.x - 56, y: cp.point.y - 10, width: 60, height: 20)
+            guard screen.contains(chip), !boxes.contains(where: { $0.intersects(chip) }) else { continue }
+            // A town still loading keeps its place, so the chips don't shuffle as the weather comes in.
+            boxes.append(chip)
             shown += 1
             wanted.append(cp.index)
-            items.append(Item(id: "c\(cp.index)", kind: .city(cp.index, city), point: cp.point, offset: offset, selected: false,
-                              text: city.name, weather: weather, rank: rank))
+            guard let weather = model.nearby[cp.index] else { continue }
+            items.append(Item(id: "c\(cp.index)", kind: .city(cp.index, city), point: cp.point, offset: CGSize(width: -26.5, height: 0),
+                              selected: false, text: "", weather: weather, rank: 3))
         }
         return (items, wanted)
     }
