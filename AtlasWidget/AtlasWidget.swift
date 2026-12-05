@@ -44,8 +44,14 @@ struct Provider: TimelineProvider {
     private func load() async -> Entry {
         guard let s = SharedStore.load() else { return Entry(date: .now, content: nil) }
         var forecast: Forecast?
-        if let data = try? await OpenMeteo.forecastData(latitude: s.place.latitude, longitude: s.place.longitude) {
-            forecast = try? OpenMeteo.parseForecast(data).0
+        // A recent answer (from the app, or another widget size) is used as it is: no need to ask again.
+        if SharedStore.isFresh(s), let data = s.forecast, let at = s.fetchedAt {
+            forecast = try? OpenMeteo.parseForecast(data, fetchedAt: at).0
+        }
+        if forecast == nil, let data = try? await OpenMeteo.forecastData(latitude: s.place.latitude, longitude: s.place.longitude),
+           let parsed = try? OpenMeteo.parseForecast(data).0 {
+            forecast = parsed
+            SharedStore.storeForecast(data, fetchedAt: parsed.fetchedAt, for: s.place)
         }
         if forecast == nil, let data = s.forecast {
             forecast = try? OpenMeteo.parseForecast(data, fetchedAt: s.fetchedAt ?? .now).0

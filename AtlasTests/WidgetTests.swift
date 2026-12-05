@@ -35,6 +35,27 @@ struct SharedStoreTests {
         #expect(s.place.name == "Rome")
         #expect(s.forecast == nil && s.fetchedAt == nil)
     }
+
+    @Test func aRecentAnswerIsUsedWithoutFetching() {
+        let at = Fixtures.date("2026-12-05 08:00")
+        let s = SharedStore.Snapshot(place: paris, units: .metric, forecast: Fixtures.forecastJSON, fetchedAt: at)
+        #expect(SharedStore.isFresh(s, now: at.addingTimeInterval(10 * 60)))
+        #expect(!SharedStore.isFresh(s, now: at.addingTimeInterval(20 * 60)))
+        #expect(!SharedStore.isFresh(.init(place: paris, units: .metric, forecast: nil, fetchedAt: at), now: at))
+    }
+
+    @Test func aWidgetsAnswerIsKeptOnlyForThePlaceStillOnRecord() throws {
+        let d = suite(), at = Fixtures.date("2026-12-05 08:00")
+        SharedStore.save(.init(place: paris, units: .metric, forecast: nil, fetchedAt: nil), to: d)
+        SharedStore.storeForecast(Fixtures.forecastJSON, fetchedAt: at, for: paris, to: d)
+        #expect(try #require(SharedStore.load(from: d)).fetchedAt == at)
+        // The app moved on to Rome while the widget was fetching Paris: Rome keeps its own (empty) record.
+        var rome = paris; rome.id = UUID(); rome.name = "Rome"
+        SharedStore.save(.init(place: rome, units: .metric, forecast: nil, fetchedAt: nil), to: d)
+        SharedStore.storeForecast(Fixtures.forecastJSON, fetchedAt: at, for: paris, to: d)
+        let s = try #require(SharedStore.load(from: d))
+        #expect(s.place.name == "Rome" && s.forecast == nil)
+    }
 }
 
 struct WidgetContentTests {

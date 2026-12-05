@@ -25,6 +25,25 @@ enum SharedStore {
         d.set(s.fetchedAt, forKey: fetchedKey)
     }
 
+    /// How long a kept answer is used as it is, without asking Open-Meteo again. Each widget size makes
+    /// its own timeline; within this they all share one answer.
+    static let freshFor: TimeInterval = 15 * 60
+
+    /// Whether the kept forecast is recent enough to show without fetching.
+    static func isFresh(_ s: Snapshot, now: Date = .now) -> Bool {
+        guard s.forecast != nil, let at = s.fetchedAt else { return false }
+        return now.timeIntervalSince(at) < freshFor && now.timeIntervalSince(at) > -60
+    }
+
+    /// Keep a newer forecast for the place, but only if that is still the place on record: the app
+    /// may have moved on to another while this one was being fetched.
+    static func storeForecast(_ data: Data, fetchedAt: Date, for place: Place, to d: UserDefaults? = defaults) {
+        guard let d, let current = load(from: d)?.place, current.id == place.id,
+              current.latitude == place.latitude, current.longitude == place.longitude else { return }
+        d.set(data, forKey: forecastKey)
+        d.set(fetchedAt, forKey: fetchedKey)
+    }
+
     static func load(from d: UserDefaults? = defaults) -> Snapshot? {
         guard let d, let data = d.data(forKey: placeKey), let place = try? JSONDecoder().decode(Place.self, from: data) else { return nil }
         let units = d.data(forKey: unitsKey).flatMap { try? JSONDecoder().decode(Units.self, from: $0) } ?? .metric
