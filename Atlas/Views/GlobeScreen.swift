@@ -239,6 +239,9 @@ struct GlobeLabels: View {
             if let w = item.weather {
                 Image(systemName: w.condition.symbol).font(.system(size: size - 0.5)).symbolRenderingMode(.hierarchical)
                 Text(model.units.temp(w.temperature)).font(.system(size: size, weight: .semibold).monospacedDigit())
+            } else if case .place(let p) = item.kind, model.failures[p.id] != nil {
+                // The forecast couldn't be had: a quiet dash rather than a spinner that never stops.
+                Text("–").font(.system(size: size, weight: .semibold))
             } else if !pin {
                 ProgressView().controlSize(.mini).tint(Theme.paper)
             }
