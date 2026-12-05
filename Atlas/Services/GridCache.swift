@@ -30,10 +30,24 @@ struct GridCache: Sendable {
     /// The kept answer while fresh; otherwise fetch, and keep what parses.
     func value<T>(_ name: String, maxAge: TimeInterval, now: Date = .now,
                   fetch: () async throws -> Data, parse: (Data) throws -> T) async throws -> T {
-        if let kept = load(name, maxAge: maxAge, now: now), let value = try? parse(kept.data) { return value }
-        let data = try await fetch()
-        let value = try parse(data)
-        save(data, as: name, at: now)
-        return value
+        try await dated(name, maxAge: maxAge, now: now, fetch: fetch, parse: parse).value
+    }
+
+    /// The same, with when the answer was fetched. If fetching fails (Open-Meteo busy, or offline),
+    /// an older kept answer up to `staleUpTo` old stands in rather than nothing.
+    func dated<T>(_ name: String, maxAge: TimeInterval, staleUpTo: TimeInterval = 0, now: Date = .now,
+                  fetch: () async throws -> Data, parse: (Data) throws -> T) async throws -> (value: T, fetchedAt: Date) {
+        if let kept = load(name, maxAge: maxAge, now: now), let value = try? parse(kept.data) { return (value, kept.fetchedAt) }
+        do {
+            let data = try await fetch()
+            let value = try parse(data)
+            save(data, as: name, at: now)
+            return (value, now)
+        } catch {
+            if staleUpTo > maxAge, let kept = load(name, maxAge: staleUpTo, now: now), let value = try? parse(kept.data) {
+                return (value, kept.fetchedAt)
+            }
+            throw error
+        }
     }
 }

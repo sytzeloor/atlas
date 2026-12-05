@@ -14,6 +14,9 @@ struct ContentView: View {
         layout
             .onChange(of: colorScheme, initial: true) { model.setAppearance(dark: colorScheme == .dark) }
             .onChange(of: scenePhase) { old, new in if new == .active && old != .active { model.becameActive() } }
+            // A light tick when the layer or the place changes, the feel of a dial clicking over.
+            .sensoryFeedback(.selection, trigger: model.layer)
+            .sensoryFeedback(.selection, trigger: model.selectedID)
     }
 
     @ViewBuilder private var layout: some View {

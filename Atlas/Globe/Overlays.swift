@@ -274,10 +274,14 @@ enum Overlays {
 
     // MARK: Temperature
 
-    static func temperature(landMask: [UInt8]?, cache: GridCache = .standard) async throws -> CGImage {
-        let grid = try await cache.value("temperature", maxAge: GlobeLayer.temperature.lifetime,
-                                         fetch: OpenMeteo.temperatureGridData, parse: OpenMeteo.parseGrid)
-        return try await Task.detached(priority: .userInitiated) {
+    /// How old a kept grid may be and still stand in when Open-Meteo can't be reached.
+    static let staleGridLimit: TimeInterval = 24 * 3600
+
+    /// The world temperature layer, and when its grid was fetched (older when Open-Meteo is unreachable).
+    static func temperature(landMask: [UInt8]?, cache: GridCache = .standard) async throws -> (image: CGImage, at: Date) {
+        let (grid, at) = try await cache.dated("temperature", maxAge: GlobeLayer.temperature.lifetime, staleUpTo: staleGridLimit,
+                                               fetch: OpenMeteo.temperatureGridData, parse: OpenMeteo.parseGrid)
+        let image: CGImage = try await Task.detached(priority: .userInitiated) {
             let w = BaseMap.Result.maskWidth, h = BaseMap.Result.maskHeight
             var out = Raster(width: w, height: h)
             // The grid stops at ±75°. Beyond it, ease toward the average of the last row,
@@ -298,6 +302,7 @@ enum Overlays {
             guard let image = out.makeImage() else { throw OpenMeteo.Failure.badResponse }
             return image
         }.value
+        return (image, at)
     }
 
     /// Close-zoom temperature from a local field, tinted like the world layer and masked by the
@@ -318,13 +323,15 @@ enum Overlays {
 
     // MARK: Wind
 
-    static func wind(dark: Bool, cache: GridCache = .standard) async throws -> CGImage {
-        let grid = try await cache.value("wind", maxAge: GlobeLayer.wind.lifetime,
-                                         fetch: OpenMeteo.windGridData, parse: OpenMeteo.parseWindGrid)
-        return try await Task.detached(priority: .userInitiated) {
+    /// The world wind layer, and when its grid was fetched (older when Open-Meteo is unreachable).
+    static func wind(dark: Bool, cache: GridCache = .standard) async throws -> (image: CGImage, at: Date) {
+        let (grid, at) = try await cache.dated("wind", maxAge: GlobeLayer.wind.lifetime, staleUpTo: staleGridLimit,
+                                               fetch: OpenMeteo.windGridData, parse: OpenMeteo.parseWindGrid)
+        let image: CGImage = try await Task.detached(priority: .userInitiated) {
             guard let image = windImage(grid, dark: dark) else { throw OpenMeteo.Failure.badResponse }
             return image
         }.value
+        return (image, at)
     }
 
     /// The wind field as a texture: colour for speed, and short streaks that follow the flow,

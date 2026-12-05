@@ -540,22 +540,23 @@ final class AppModel {
             return
         }
         do {
-            let image: CGImage
+            // Each layer with when its data is from: the grids may be older ones standing in.
+            let made: (image: CGImage, at: Date)
             switch layer {
-            case .clouds: image = try await Overlays.clouds(dark: dark)
-            case .rain: image = try await Overlays.rain(dark: dark)
-            case .temperature: image = try await Overlays.temperature(landMask: landMask)
-            case .wind: image = try await Overlays.wind(dark: dark)
+            case .clouds: made = (try await Overlays.clouds(dark: dark), Date())
+            case .rain: made = (try await Overlays.rain(dark: dark), Date())
+            case .temperature: made = try await Overlays.temperature(landMask: landMask)
+            case .wind: made = try await Overlays.wind(dark: dark)
             }
-            let now = Date()
+            let image = made.image, at = made.at, now = Date()
             // Old textures of other layers are fetched again anyway once stale; don't keep 8 MB each around.
             layerCache = layerCache.filter { k, v in
                 guard let l = GlobeLayer.allCases.first(where: { k.hasPrefix("\($0)-") }) else { return false }
                 return now.timeIntervalSince(v.at) < l.lifetime
             }
-            layerCache[key] = (image, now)
-            Task.detached(priority: .utility) { store.save(image, as: key, madeAt: now) }
-            if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
+            layerCache[key] = (image, at)
+            Task.detached(priority: .utility) { store.save(image, as: key, madeAt: at) }
+            if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, at); applied(key, at) }
         } catch {
             guard self.layer == layer else { return }
             layerStamp = (error as? OpenMeteo.Failure) == .rateLimited
@@ -594,13 +595,17 @@ final class AppModel {
         }
     }
 
+    /// Older than the grids' own refresh: data kept from earlier.
+    static func isOld(_ date: Date, now: Date = .now) -> Bool { now.timeIntervalSince(date) > 75 * 60 }
+
     private func stamp(_ layer: GlobeLayer, _ date: Date) {
         let f = Formatters.date("HH:mm", timeZone: .current)
         switch layer {
         case .clouds: layerStamp = "Satellite, \(f.string(from: date))"
         case .rain: layerStamp = "Satellite estimate"
-        case .temperature: layerStamp = "Now"
-        case .wind: layerStamp = "Wind at 10 m, now"
+        // Grids older than a refresh are ones kept from earlier, standing in while Open-Meteo can't be reached.
+        case .temperature: layerStamp = Self.isOld(date) ? "As of \(f.string(from: date))" : "Now"
+        case .wind: layerStamp = Self.isOld(date) ? "Wind at 10 m, as of \(f.string(from: date))" : "Wind at 10 m, now"
         }
     }
 }

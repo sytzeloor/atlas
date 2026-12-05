@@ -35,6 +35,34 @@ import Testing
         #expect(cache.load("bad", maxAge: 600, now: t0) == nil)
     }
 
+    @Test func anOlderAnswerStandsInWhenFetchingFails() async throws {
+        cache.save(Data("[7]".utf8), as: "old", at: t0)
+        func refuse() async throws -> Data { throw OpenMeteo.Failure.rateLimited }
+        func parse(_ d: Data) throws -> [Int] { try JSONDecoder().decode([Int].self, from: d) }
+        let later = t0.addingTimeInterval(5 * 3600)
+        let kept = try await cache.dated("old", maxAge: 3600, staleUpTo: 86400, now: later, fetch: refuse, parse: parse)
+        #expect(kept.value == [7] && kept.fetchedAt == t0)
+        // Without leave to use old answers, or past the limit, the failure comes through.
+        await #expect(throws: OpenMeteo.Failure.rateLimited) {
+            try await cache.dated("old", maxAge: 3600, now: later, fetch: refuse, parse: parse)
+        }
+        await #expect(throws: OpenMeteo.Failure.rateLimited) {
+            try await cache.dated("old", maxAge: 3600, staleUpTo: 86400, now: t0.addingTimeInterval(90_000), fetch: refuse, parse: parse)
+        }
+    }
+
+    @Test func aFreshFetchIsDatedNow() async throws {
+        func get() async throws -> Data { Data("[1]".utf8) }
+        func parse(_ d: Data) throws -> [Int] { try JSONDecoder().decode([Int].self, from: d) }
+        let got = try await cache.dated("new", maxAge: 600, staleUpTo: 86400, now: t0, fetch: get, parse: parse)
+        #expect(got.fetchedAt == t0)
+    }
+
+    @Test @MainActor func onlyGridsOlderThanARefreshAreCalledOld() {
+        #expect(!AppModel.isOld(t0.addingTimeInterval(-50 * 60), now: t0))
+        #expect(AppModel.isOld(t0.addingTimeInterval(-3 * 3600), now: t0))
+    }
+
     @Test func tellsARefusalFromOtherFailures() throws {
         func response(_ status: Int) -> URLResponse {
             HTTPURLResponse(url: URL(string: "https://api.open-meteo.com")!, statusCode: status, httpVersion: nil, headerFields: nil)!
