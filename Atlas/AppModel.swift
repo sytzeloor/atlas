@@ -80,6 +80,8 @@ final class AppModel {
     }
 
     @ObservationIgnored private var layerCache: [String: (image: CGImage, at: Date)] = [:]
+    /// The world overlays kept on disk between launches while current.
+    @ObservationIgnored var layerStore: LayerStore = .standard
     @ObservationIgnored private var landMask: [UInt8]?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var dark = false
@@ -528,6 +530,15 @@ final class AppModel {
         loadingLayer = key
         layerLoading = true
         defer { layerLoading = false; loadingLayer = nil }
+        // Kept from a moment ago, perhaps before the app was closed: show it at once.
+        let store = layerStore
+        if let kept = await Task.detached(priority: .userInitiated, operation: { store.load(key, maxAge: layer.lifetime) }).value {
+            layerCache[key] = (kept.image, kept.madeAt)
+            if self.layer == layer && self.dark == dark && lapse == nil {
+                globe.setOverlay(kept.image); stamp(layer, kept.madeAt); applied(key, kept.madeAt)
+            }
+            return
+        }
         do {
             let image: CGImage
             switch layer {
@@ -543,6 +554,7 @@ final class AppModel {
                 return now.timeIntervalSince(v.at) < l.lifetime
             }
             layerCache[key] = (image, now)
+            Task.detached(priority: .utility) { store.save(image, as: key, madeAt: now) }
             if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
         } catch {
             guard self.layer == layer else { return }

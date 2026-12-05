@@ -169,3 +169,34 @@ struct PatchStoreTests {
         #expect(s.load(tag: "light-v2") == nil)
     }
 }
+
+/// World overlays are kept on disk while current, so a relaunch shows the weather at once.
+struct LayerStoreTests {
+    private func store() -> LayerStore {
+        LayerStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("atlas-layers-\(UUID().uuidString)"))
+    }
+
+    private func overlay() -> CGImage {
+        var r = Raster(width: 32, height: 16)
+        for y in 0..<16 { for x in 0..<32 where x > 10 { r.set(x, y, 250, 250, 252, alpha: 0.6) } }
+        return r.makeImage()!
+    }
+
+    @Test func keepsItWhileFreshWithItsTimeAndTransparency() throws {
+        let s = store(), made = Date(timeIntervalSince1970: 2_000_000_000)
+        s.save(overlay(), as: "clouds-false", madeAt: made)
+        let kept = try #require(s.load("clouds-false", maxAge: 600, now: made.addingTimeInterval(300)))
+        #expect(abs(kept.madeAt.timeIntervalSince(made)) < 1)
+        let png = try #require(UIImageShim.png(kept.image))
+        let r = try #require(Raster(data: png, width: 32, height: 16))
+        #expect(r.pixel(2, 8).a == 0)                       // clear where there was no cloud
+        #expect(abs(r.pixel(20, 8).a - 0.6) < 0.02)         // and see-through cloud kept as it was
+    }
+
+    @Test func dropsItOnceStaleOrForAnotherKey() {
+        let s = store(), made = Date(timeIntervalSince1970: 2_000_000_000)
+        s.save(overlay(), as: "rain-true", madeAt: made)
+        #expect(s.load("rain-true", maxAge: 600, now: made.addingTimeInterval(700)) == nil)
+        #expect(s.load("rain-false", maxAge: 600, now: made) == nil)
+    }
+}
