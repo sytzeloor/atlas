@@ -133,15 +133,16 @@ enum Overlays {
             guard let gibs = Raster(data: g, width: width, height: height, region: region) else { throw OpenMeteo.Failure.badResponse }
             let eum = e.flatMap { Raster(data: $0, width: width, height: height, region: region) }
             var out = Raster(width: width, height: height, region: region)
+            // Cloud cover before polar fading, or nil where no satellite sees.
+            var cover = [Double?](repeating: nil, count: width * height)
             for y in 0..<height {
                 let lat = out.latitude(y)
-                // Cold ground near the poles looks like cloud in infrared; fade it.
-                let polar = abs(lat) > 60 ? max(0.25, 1 - (abs(lat) - 60) / 25) : 1
                 for x in 0..<width {
                     let lon = out.longitude(x)
                     // Meteosat inside ±60°, GIBS outside ±72°, cross-faded in between so there is no seam.
+                    // Past 72° Meteosat still fills the gaps the other satellites leave in the far north.
                     var eumA: Double?
-                    if let eum, abs(lon) < 72, abs(lat) < 78 {
+                    if let eum, abs(lon) < 100, abs(lat) < 78 {
                         let p = eum.pixel(x, y)
                         // Taper toward the edge of the disc's useful view, so clouds thin out instead of stopping at a line.
                         if p.a > 0.5 { eumA = smoothstep(0.30, 0.70, (p.r + p.g + p.b) / 765) * (1 - smoothstep(68, 78, abs(lat))) }
@@ -150,6 +151,7 @@ enum Overlays {
                     var gibsA = 0.0
                     if eumWeight < 1 {
                         let p = gibs.pixel(x, y)
+                        if p.a <= 0.5 && eumA == nil { continue }   // no satellite sees here
                         if p.a > 0.5 {
                             let mx = max(p.r, p.g, p.b), mn = min(p.r, p.g, p.b)
                             if mx - mn > 45 {
@@ -170,7 +172,19 @@ enum Overlays {
                             gibsA = eumA   // GIBS has no data here; keep Meteosat.
                         }
                     }
-                    var a = (eumA ?? 0) * eumWeight + gibsA * (1 - eumWeight)
+                    cover[y * width + x] = (eumA ?? 0) * eumWeight + gibsA * (1 - eumWeight)
+                }
+            }
+            // Between the satellites' views, far north and south, there are wedges no one sees.
+            // Bridge them from the cloud on either side so they don't show as bare ground.
+            let maxGap = Int(Double(width) * 45 / (region.east - region.west))   // pixels in 45° of longitude
+            Overlays.bridgeGaps(&cover, width: width, height: height, wraps: region == .world, maxGap: maxGap)
+            for y in 0..<height {
+                let lat = out.latitude(y)
+                // Cold ground near the poles looks like cloud in infrared; fade it.
+                let polar = abs(lat) > 60 ? max(0.25, 1 - (abs(lat) - 60) / 25) : 1
+                for x in 0..<width {
+                    guard var a = cover[y * width + x] else { continue }
                     a *= polar
                     // On the dark globe thin haze and coverage edges show as grey veils: keep only real cloud.
                     if dark { a = smoothstep(0.45, 1.0, a) }
@@ -183,6 +197,35 @@ enum Overlays {
             guard let image = out.makeImage() else { throw OpenMeteo.Failure.badResponse }
             return image
         }.value
+    }
+
+    /// Fills each row's runs of missing values that have data on both sides, easing from one side to
+    /// the other. Runs longer than `maxGap`, runs that touch the edge of a row that doesn't wrap, and
+    /// rows with no data stay empty.
+    static func bridgeGaps(_ values: inout [Double?], width: Int, height: Int, wraps: Bool, maxGap: Int = .max) {
+        for y in 0..<height {
+            let row = y * width
+            guard let anchor = (0..<width).first(where: { values[row + $0] != nil }) else { continue }
+            // Walk the row once, starting just after a known value so a wrapped run is seen whole.
+            let span = wraps ? width : width - anchor
+            var last = anchor, offset = 1
+            while offset < span {
+                let x = (anchor + offset) % width
+                if values[row + x] != nil { last = x; offset += 1; continue }
+                // A gap starts at x; find where it ends.
+                var length = 0
+                while offset + length < span, values[row + (anchor + offset + length) % width] == nil { length += 1 }
+                if length <= maxGap, offset + length < span || wraps {
+                    let next = (anchor + offset + length) % width
+                    let a = values[row + last]!, b = values[row + next]!
+                    for i in 0..<length {
+                        let t = Double(i + 1) / Double(length + 1)
+                        values[row + (anchor + offset + i) % width] = a + (b - a) * (t * t * (3 - 2 * t))
+                    }
+                }
+                offset += length
+            }
+        }
     }
 
     // MARK: Rain

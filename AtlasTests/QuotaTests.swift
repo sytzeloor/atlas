@@ -107,3 +107,36 @@ import Testing
         #expect(shade[0..<(8 * w)].map(abs).max()! < 0.35)
     }
 }
+
+/// Wedges between the satellites' views are bridged from the cloud on either side.
+struct CoverageGapTests {
+    @Test func bridgesAGapBetweenTwoValues() {
+        var row: [Double?] = [0.2, nil, nil, nil, 0.6]
+        Overlays.bridgeGaps(&row, width: 5, height: 1, wraps: false)
+        let filled = row.map { $0! }
+        #expect(filled.first == 0.2 && filled.last == 0.6)
+        #expect(zip(filled, filled.dropFirst()).allSatisfy { $0 < $1 })   // eases steadily across
+        #expect(abs(filled[2] - 0.4) < 1e-9)
+    }
+
+    @Test func leavesOpenEndsAndLongGapsEmpty() {
+        var row: [Double?] = [nil, 0.5, nil, nil, nil, nil, 0.5, nil]
+        Overlays.bridgeGaps(&row, width: 8, height: 1, wraps: false, maxGap: 3)
+        #expect(row[0] == nil && row[7] == nil)                       // touches the edge
+        #expect(row[2] == nil && row[5] == nil)                       // four wide, more than three
+    }
+
+    @Test func wrapsAroundTheWorld() {
+        var row: [Double?] = [nil, 0.3, 0.3, 0.3, 0.9, nil]
+        Overlays.bridgeGaps(&row, width: 6, height: 1, wraps: true)
+        #expect(row[5] != nil && row[0] != nil)
+        #expect(row[5]! > 0.3 && row[5]! < 0.9 && row[0]! < row[5]!)  // from 0.9 back round to 0.3
+    }
+
+    @Test func rowsWithNoDataStayEmpty() {
+        var grid: [Double?] = [nil, nil, nil, 0.1, nil, 0.1]
+        Overlays.bridgeGaps(&grid, width: 3, height: 2, wraps: true)
+        #expect(grid[0...2].allSatisfy { $0 == nil })
+        #expect(grid[4] == 0.1)
+    }
+}
