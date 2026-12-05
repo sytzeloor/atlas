@@ -256,6 +256,22 @@ enum Overlays {
         }.value
     }
 
+    /// Close-zoom temperature from a local field, tinted like the world layer and masked by the
+    /// coastline drawn at the patch's own scale.
+    static func temperaturePatch(_ f: LocalField, size: Int = 512) -> CGImage? {
+        let r = f.region
+        var out = Raster(width: size, height: size, region: r)
+        let mask = BaseMap.landMask(r, width: size, height: size)
+        for y in 0..<size {
+            let lat = out.latitude(y)
+            for x in 0..<size {
+                let c = Ramp.temperature.rgb(f.temperature(lat: lat, lon: out.longitude(x)))
+                out.set(x, y, c.0, c.1, c.2, alpha: mask[y * size + x] > 127 ? 0.62 : 0.30)
+            }
+        }
+        return out.makeImage()
+    }
+
     // MARK: Wind
 
     static func wind(dark: Bool) async throws -> CGImage {
@@ -269,12 +285,26 @@ enum Overlays {
     /// The wind field as a texture: colour for speed, and short streaks that follow the flow,
     /// fading in from the tail so they read as moving toward their bright end.
     static func windImage(_ grid: OpenMeteo.WindGrid, dark: Bool, width: Int = 2048) -> CGImage? {
-        let height = width / 2
-        var wash = Raster(width: width, height: height)
+        windImage(sample: grid.sample, region: .world, width: width, height: width / 2, dark: dark,
+                  seeds: streakSeeds(), degreesPerKmh: 0.011)
+    }
+
+    /// Close-zoom wind from a local field. Streaks are spaced and sized to the region, so they look
+    /// the same on screen as the world layer's do from afar.
+    static func windPatch(_ f: LocalField, dark: Bool, size: Int = 1024) -> CGImage? {
+        let spacing = (f.region.north - f.region.south) / 16
+        return windImage(sample: f.wind, region: f.region, width: size, height: size, dark: dark,
+                         seeds: streakSeeds(in: f.region, spacing: spacing), degreesPerKmh: 0.011 * spacing / 3)
+    }
+
+    static func windImage(sample: (Double, Double) -> (u: Double, v: Double), region r: BaseMap.Region,
+                          width: Int, height: Int, dark: Bool,
+                          seeds: [(lat: Double, lon: Double)], degreesPerKmh: Double) -> CGImage? {
+        var wash = Raster(width: width, height: height, region: r)
         for y in 0..<height {
             let lat = wash.latitude(y)
             for x in 0..<width {
-                let w = grid.sample(lat: lat, lon: wash.longitude(x))
+                let w = sample(lat, wash.longitude(x))
                 let speed = (w.u * w.u + w.v * w.v).squareRoot()
                 let c = Ramp.wind.rgb(speed)
                 // The grid stops at 80°: fade out before the meridians meet, or the pole shows a pinwheel.
@@ -290,13 +320,15 @@ enum Overlays {
         else { return nil }
         ctx.draw(washImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        let w = Double(width), h = Double(height), scale = w / 2048
-        func point(_ lat: Double, _ lon: Double) -> CGPoint { CGPoint(x: (lon + 180) / 360 * w, y: (lat + 90) / 180 * h) }
+        let w = Double(width), h = Double(height)
+        func point(_ lat: Double, _ lon: Double) -> CGPoint {
+            CGPoint(x: (lon - r.west) / (r.east - r.west) * w, y: (lat - r.south) / (r.north - r.south) * h)
+        }
         let ink: (CGFloat, CGFloat, CGFloat) = dark ? (0.89, 0.92, 0.93) : (0.12, 0.20, 0.26)
         ctx.setLineCap(.round)
-        ctx.setLineWidth(1.5 * scale)
-        for seed in streakSeeds() {
-            let path = streamline(grid, from: seed)
+        ctx.setLineWidth(1.5 * w / 2048 * (r == .world ? 1 : 1.6))
+        for seed in seeds {
+            let path = streamline(sample, from: seed, degreesPerKmh: degreesPerKmh)
             guard path.count > 1 else { continue }
             for k in 1..<path.count {
                 let a = point(path[k - 1].lat, path[k - 1].lon), b = point(path[k].lat, path[k].lon)
@@ -307,6 +339,24 @@ enum Overlays {
             }
         }
         return ctx.makeImage()
+    }
+
+    /// Streak starts over a region, `spacing` degrees apart (wider in longitude toward the poles),
+    /// nudged by a fixed pseudo-random offset so they don't line up.
+    static func streakSeeds(in r: BaseMap.Region, spacing: Double) -> [(lat: Double, lon: Double)] {
+        var state: UInt64 = 0x2545F4914F6CDD1D
+        func next() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        var out: [(Double, Double)] = []
+        for lat in stride(from: r.south + spacing / 2, to: r.north, by: spacing) {
+            let step = spacing / max(cos(lat * .pi / 180), 0.25)
+            for lon in stride(from: r.west + step / 2, to: r.east, by: step) {
+                out.append((lat + (next() - 0.5) * spacing * 0.85, lon + (next() - 0.5) * step * 0.9))
+            }
+        }
+        return out
     }
 
     /// Where streaks start: every 3°, nudged by a fixed pseudo-random offset so they don't line up.
@@ -329,12 +379,17 @@ enum Overlays {
 
     /// Follow the wind from a point. The streak's length grows with the wind speed; calm air draws nothing.
     static func streamline(_ grid: OpenMeteo.WindGrid, from start: (lat: Double, lon: Double), steps: Int = 12) -> [(lat: Double, lon: Double)] {
+        streamline(grid.sample, from: start, steps: steps, degreesPerKmh: 0.011)
+    }
+
+    /// `degreesPerKmh`: how far each step goes for each km/h of wind.
+    static func streamline(_ sample: (Double, Double) -> (u: Double, v: Double), from start: (lat: Double, lon: Double),
+                           steps: Int = 12, degreesPerKmh k: Double) -> [(lat: Double, lon: Double)] {
         var p = start, out = [start]
         for _ in 0..<steps {
-            let w = grid.sample(lat: p.lat, lon: p.lon)
+            let w = sample(p.lat, p.lon)
             let speed = (w.u * w.u + w.v * w.v).squareRoot()
             guard speed >= 3 else { break }
-            let k = 0.011   // degrees per step for each km/h
             p.lat += w.v * k
             p.lon += w.u * k / max(cos(p.lat * .pi / 180), 0.2)
             if p.lon > 180 { p.lon -= 360 } else if p.lon < -180 { p.lon += 360 }

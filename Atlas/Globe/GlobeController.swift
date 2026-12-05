@@ -11,7 +11,8 @@ final class GlobeController: NSObject {
     struct Marker: Equatable { let id: UUID; let latitude: Double; let longitude: Double }
 
     static let homeDistance: Float = 4.6
-    static let closestDistance: Float = 1.22
+    /// About 220 km above the ground: a view some 120 km across on a phone.
+    static let closestDistance: Float = 1.035
     static let farthestDistance: Float = 7
 
     /// Screen positions of the markers on the visible side of the globe.
@@ -245,7 +246,7 @@ final class GlobeController: NSObject {
     // MARK: Geometry
 
     nonisolated private static func radians(_ d: Double) -> Float { Float(d * .pi / 180) }
-    private static func clampDistance(_ d: Float) -> Float { min(max(d, closestDistance), farthestDistance) }
+    static func clampDistance(_ d: Float) -> Float { min(max(d, closestDistance), farthestDistance) }
     fileprivate static func wrap(_ lon: Double) -> Double {
         var l = lon.truncatingRemainder(dividingBy: 360)
         if l >= 180 { l -= 360 } else if l < -180 { l += 360 }
@@ -276,7 +277,17 @@ final class GlobeController: NSObject {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         cameraNode.position = SCNVector3(0, 0, d)
+        cameraNode.camera?.zNear = Double(Self.nearPlane(for: d))
         SCNTransaction.commit()
+    }
+
+    /// The near clipping plane: close enough that the ground (and the shells just above it) is never cut
+    /// away when zoomed right in, far enough to keep depth precision.
+    static func nearPlane(for distance: Float) -> Float { min(max((distance - 1.01) * 0.5, 0.002), 0.05) }
+
+    /// A pinch scales the height above the ground, so it feels the same far out and close in.
+    static func pinchDistance(start: Float, scale: CGFloat) -> Float {
+        clampDistance(1 + (start - 1) / Float(max(scale, 0.01)))
     }
 
     /// Read the centre coordinate back from whatever orientation is showing right now.
@@ -341,7 +352,7 @@ final class GlobeController: NSObject {
             pinchStart = distance
             pinchAnchor = coordinate(at: g.location(in: view))
         case .changed:
-            let new = Self.clampDistance(pinchStart / Float(g.scale))
+            let new = Self.pinchDistance(start: pinchStart, scale: g.scale)
             // Zoom around the fingers: move the centre toward (or away from) the point under them.
             if let a = pinchAnchor, distance > 1 {
                 let f = 1 - Double((new - 1) / (distance - 1))
@@ -460,8 +471,13 @@ final class GlobeController: NSObject {
         let b = view.bounds
         // Cover about twice what is on screen, so a little panning stays sharp.
         let halfSpan = degreesPerPoint * Double(max(b.width, b.height)) / 2 * 2.2
-        let latHalf = min(max(halfSpan, 1.5), 40)
-        let lat = latitude, lon = Self.wrap(longitude)
+        return Self.detailRegion(latitude: latitude, longitude: longitude, halfSpan: halfSpan)
+    }
+
+    /// The area a close-zoom patch covers around a centre, `halfSpan` degrees of latitude each way.
+    static func detailRegion(latitude lat: Double, longitude: Double, halfSpan: Double) -> BaseMap.Region {
+        let latHalf = min(max(halfSpan, 0.25), 40)
+        let lon = wrap(longitude)
         let lonHalf = min(latHalf / max(cos(lat * .pi / 180), 0.25), 90)
         // Clamped at the date line, so what is drawn and where it is laid down always agree.
         return BaseMap.Region(south: max(lat - latHalf, -89.9), north: min(lat + latHalf, 89.9),

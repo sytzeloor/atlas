@@ -426,8 +426,17 @@ final class AppModel {
                 let h = min(max(Int((region.north - region.south) / 0.1), 32), size.1)
                 return try? await Overlays.rain(dark: dark, region: region, size: (w, h))
             }
-        case .temperature, .wind:
-            globe.overlayDetailRenderer = nil   // a smooth field; the world layer is sharp enough
+        case .temperature:
+            // The world layer comes from a 15° grid; up close, fetch a fine grid for the area in view.
+            globe.overlayDetailRenderer = { region in
+                guard let field = try? await LocalField.load(region) else { return nil }
+                return await Task.detached(priority: .userInitiated) { Overlays.temperaturePatch(field) }.value
+            }
+        case .wind:
+            globe.overlayDetailRenderer = { region in
+                guard let field = try? await LocalField.load(region) else { return nil }
+                return await Task.detached(priority: .userInitiated) { Overlays.windPatch(field, dark: dark) }.value
+            }
         }
     }
 

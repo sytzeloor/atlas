@@ -47,9 +47,10 @@ enum BaseMap {
 
         ctx.setFillColor(rgb(palette.sea)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
 
-        // Graticule: every 15°, and fainter every 5° once there is room for it.
+        // Graticule: every 15°, fainter every 5° once there is room for it, and every degree close in.
         let span = r.north - r.south
-        for (step, alpha) in [(5.0, palette.graticule * 0.6), (15.0, palette.graticule)] where step > span / 40 {
+        let lines = [(1.0, palette.graticule * 0.35, 8.0), (5.0, palette.graticule * 0.6, 200), (15.0, palette.graticule, 1000)]
+        for (step, alpha, _) in lines.filter({ span < $0.2 }) {
             ctx.setStrokeColor(rgb(palette.ink, alpha)); ctx.setLineWidth(1.4)
             var lon = (r.west / step).rounded(.down) * step
             while lon <= r.east { let x = pt(lon, 0).x; ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: h)); lon += step }
@@ -123,6 +124,24 @@ enum BaseMap {
         }
         // CGContext memory rows run top to bottom for this flipped drawing, matching Raster rows.
         return Result(texture: texture, landMask: mask)
+    }
+
+    /// Land (255) and sea (0) for one region, rows from the north, drawn from the coastlines at full detail.
+    static func landMask(_ r: Region, width: Int, height: Int) -> [UInt8] {
+        var mask = [UInt8](repeating: 0, count: width * height)
+        mask.withUnsafeMutableBytes { buf in
+            guard let m = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            m.translateBy(x: 0, y: CGFloat(height)); m.scaleBy(x: 1, y: -1)
+            let w = CGFloat(width), h = CGFloat(height)
+            let p = CGMutablePath()
+            for ring in land where ring.count > 1 {
+                p.addLines(between: ring.map { CGPoint(x: ($0.x - r.west) / (r.east - r.west) * w, y: (r.north - $0.y) / (r.north - r.south) * h) })
+                p.closeSubpath()
+            }
+            m.addPath(p); m.setFillColor(gray: 1, alpha: 1); m.fillPath(using: .evenOdd)
+        }
+        return mask
     }
 
     private static func rgb(_ c: (UInt8, UInt8, UInt8), _ a: CGFloat = 1) -> CGColor {
