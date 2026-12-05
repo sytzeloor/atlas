@@ -110,8 +110,7 @@ struct GlobeScreen: View {
     }
 
     static func clock(_ date: Date, _ tz: TimeZone) -> String {
-        let f = DateFormatter(); f.timeZone = tz; f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        Formatters.date("HH:mm", timeZone: tz).string(from: date)
     }
 }
 

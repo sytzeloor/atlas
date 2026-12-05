@@ -110,3 +110,37 @@ import Testing
         #expect(AppModel(defaults: defaults, cache: .temporary()).places.isEmpty)
     }
 }
+
+@MainActor @Suite struct PlaceSteppingTests {
+    let defaults = UserDefaults(suiteName: "atlas.tests.\(UUID().uuidString)")!
+
+    @Test func stepsThroughPlacesRoundTheList() {
+        let model = AppModel(defaults: defaults, cache: .temporary())
+        let names = ["Oslo", "Lima", "Pune"]
+        for (i, n) in names.enumerated() {
+            model.add(Place(id: UUID(), name: n, region: nil, latitude: Double(i * 10), longitude: Double(i * 20), timeZoneID: nil))
+        }
+        #expect(model.selected?.name == "Pune")
+        model.selectAdjacent(1)
+        #expect(model.selected?.name == "Oslo")
+        model.selectAdjacent(1)
+        #expect(model.selected?.name == "Lima")
+        model.selectAdjacent(-1)
+        model.selectAdjacent(-1)
+        #expect(model.selected?.name == "Pune")
+    }
+
+    @Test func steppingWithNoPlacesDoesNothing() {
+        let model = AppModel(defaults: defaults, cache: .temporary())
+        model.selectAdjacent(1)
+        #expect(model.selected == nil)
+    }
+
+    @Test func trimmingMemoryKeepsThePlaces() {
+        let model = AppModel(defaults: defaults, cache: .temporary())
+        model.add(Place(id: UUID(), name: "Oslo", region: nil, latitude: 59.9, longitude: 10.7, timeZoneID: nil))
+        model.trimMemory()
+        #expect(model.saved.map(\.name) == ["Oslo"])
+        #expect(model.selected?.name == "Oslo")
+    }
+}

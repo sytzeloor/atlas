@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Atlas
@@ -59,5 +60,46 @@ struct SunTests {
         }
         #expect(alpha(sun.latitude, sun.longitude) < 0.01)
         #expect(alpha(-sun.latitude, sun.longitude + 180) > 0.2)
+    }
+}
+
+/// The night texture worked out by rows and columns matches working out every pixel on its own.
+struct NightTextureTests {
+    private func pixels(_ image: CGImage) -> [UInt8] {
+        var px = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        px.withUnsafeMutableBytes { buf in
+            let ctx = CGContext(data: buf.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return px
+    }
+
+    /// The straightforward version: the sun's elevation for every pixel.
+    private func reference(at date: Date, dark: Bool, width: Int) -> CGImage? {
+        let sun = Sun.subsolarPoint(at: date)
+        var out = Raster(width: width, height: width / 2)
+        let (r, g, b): (Double, Double, Double) = dark ? (4, 8, 16) : (22, 38, 62)
+        let strength = dark ? 0.55 : 0.36
+        for y in 0..<(width / 2) {
+            for x in 0..<width {
+                let a = Sun.darkness(elevation: Sun.elevation(latitude: out.latitude(y), longitude: out.longitude(x), sun: sun))
+                if a > 0.004 { out.set(x, y, r, g, b, alpha: a * strength) }
+            }
+        }
+        return out.makeImage()
+    }
+
+    @Test(arguments: ["2026-03-20T12:07:00Z", "2026-06-21T03:00:00Z", "2026-12-04T22:30:00Z"])
+    func matchesThePerPixelSum(_ when: String) throws {
+        let date = ISO8601DateFormatter().date(from: when)!
+        for dark in [false, true] {
+            let fast = try #require(Sun.nightTexture(at: date, dark: dark, width: 360))
+            let slow = try #require(reference(at: date, dark: dark, width: 360))
+            let a = pixels(fast), b = pixels(slow)
+            let worst = zip(a, b).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(worst <= 1)
+        }
     }
 }

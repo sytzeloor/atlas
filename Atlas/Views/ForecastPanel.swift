@@ -65,6 +65,10 @@ struct ForecastPanel: View {
             .foregroundStyle(Theme.ink)
         }
         .scrollIndicators(.hidden)
+        .refreshable {
+            // Pull down for the latest forecast of the place on screen.
+            if let place = model.selected { await model.refresh(place, force: true) }
+        }
         .sheet(isPresented: $model.showPlaces) { PlacesView() }
     }
 }
@@ -237,19 +241,38 @@ private struct HourStrip: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 4) {
-                ForEach(Array(forecast.upcomingHours().enumerated()), id: \.offset) { i, h in
-                    VStack(spacing: 6) {
-                        Text(i == 0 ? "Now" : forecast.time(h.time)).font(.ui(12.5)).foregroundStyle(Theme.inkSoft)
-                        Image(systemName: h.condition.symbol)
-                            .font(.ui(19, weight: .light))
-                            .frame(height: 24)
-                        Text(model.units.temp(h.temperature)).font(.serifScaled(18))
-                        Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
-                            .font(.ui(11.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                ForEach(Array(forecast.strip().enumerated()), id: \.offset) { i, item in
+                    switch item {
+                    case .hour(let h):
+                        VStack(spacing: 6) {
+                            Text(i == 0 ? "Now" : forecast.time(h.time)).font(.ui(12.5)).foregroundStyle(Theme.inkSoft)
+                            Image(systemName: h.condition.symbol)
+                                .font(.ui(19, weight: .light))
+                                .frame(height: 24)
+                            Text(model.units.temp(h.temperature)).font(.serifScaled(18))
+                            Text(h.precipitationProbability >= 20 ? "\(h.precipitationProbability)%" : " ")
+                                .font(.ui(11.5, weight: .semibold)).foregroundStyle(Theme.rain)
+                        }
+                        .frame(width: TypeScale.scaled(48))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Spoken.hour(h, in: forecast, units: model.units, isNow: i == 0))
+                    case .sun(let t, let rising):
+                        // The sun's moment, set between the hours like a note in the margin.
+                        VStack(spacing: 6) {
+                            Text(forecast.time(t)).font(.ui(12.5)).foregroundStyle(Theme.inkSoft)
+                            Image(systemName: rising ? "sunrise" : "sunset")
+                                .font(.ui(19, weight: .light))
+                                .frame(height: 24)
+                            Text(rising ? "Sunrise" : "Sunset").font(.serifScaled(13)).italic()
+                                .foregroundStyle(Theme.inkSoft)
+                                .frame(height: TypeScale.scaled(22))
+                                .lineLimit(1).fixedSize()
+                            Text(" ").font(.ui(11.5, weight: .semibold))
+                        }
+                        .frame(minWidth: TypeScale.scaled(58))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Spoken.sun(t, rising: rising, in: forecast))
                     }
-                    .frame(width: TypeScale.scaled(48))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Spoken.hour(h, in: forecast, units: model.units, isNow: i == 0))
                 }
             }
         }
@@ -420,7 +443,17 @@ private struct DetailGrid: View {
             ForEach(items, id: \.0) { k, v in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(k).font(.ui(12.5)).foregroundStyle(Theme.faint)
-                    Text(v).font(.serifScaled(20))
+                    HStack(spacing: 6) {
+                        Text(v).font(.serifScaled(20))
+                        if k == "Wind" {
+                            // Which way the air is going: the wind is named for where it comes from.
+                            Image(systemName: "arrow.down")
+                                .font(.ui(13, weight: .semibold))
+                                .foregroundStyle(Theme.inkSoft)
+                                .rotationEffect(.degrees(c.windDirection))
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)

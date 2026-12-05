@@ -26,6 +26,10 @@ enum Spoken {
         return parts.joined(separator: ", ")
     }
 
+    static func sun(_ time: Date, rising: Bool, in f: Forecast) -> String {
+        "\(rising ? "Sunrise" : "Sunset") at \(f.time(time))"
+    }
+
     static func day(_ d: Forecast.Day, name: String, units: Units) -> String {
         var parts = [name, d.condition.name.lowercased(), "low \(units.temp(d.low))", "high \(units.temp(d.high))"]
         if d.precipitationProbability >= 20 { parts.append("\(d.precipitationProbability)% chance of rain") }

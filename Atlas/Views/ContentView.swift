@@ -4,13 +4,16 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var detent: PresentationDetent = ContentView.collapsed
 
     static let collapsed = PresentationDetent.height(268)
     static let expanded = PresentationDetent.fraction(0.86)
 
     var body: some View {
-        layout.onChange(of: colorScheme, initial: true) { model.setAppearance(dark: colorScheme == .dark) }
+        layout
+            .onChange(of: colorScheme, initial: true) { model.setAppearance(dark: colorScheme == .dark) }
+            .onChange(of: scenePhase) { old, new in if new == .active && old != .active { model.becameActive() } }
     }
 
     @ViewBuilder private var layout: some View {

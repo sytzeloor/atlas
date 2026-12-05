@@ -30,12 +30,18 @@ final class GlobeController: NSObject {
     /// Roughly how many kilometres across the view is, in steps, for how much to label.
     private(set) var viewKilometres = 20_000
     struct CityPoint: Equatable { let index: Int32; let point: CGPoint }
-    @ObservationIgnored var cities: Cities?
+    @ObservationIgnored var cities: Cities? { didSet { lastProjection = nil } }
     @ObservationIgnored private var cityCandidates: [Int32] = []
     @ObservationIgnored private var lastCandidates: (center: SIMD3<Float>, distance: Float, at: CFTimeInterval)?
 
     @ObservationIgnored let view = SCNView(frame: .zero)
-    @ObservationIgnored var markers: [Marker] = []
+    @ObservationIgnored var markers: [Marker] = [] { didSet { if markers != oldValue { lastProjection = nil; wake() } } }
+    /// What the view looked like when markers and towns were last placed on screen; while it stays the same,
+    /// an idle frame skips placing them again.
+    private struct ProjectionState: Equatable {
+        let orientation: simd_quatf, distance: Float, size: CGSize, fit: SCNCameraProjectionDirection
+    }
+    @ObservationIgnored private var lastProjection: ProjectionState?
     /// Called with the coordinate of a single tap on the globe.
     @ObservationIgnored var onTap: ((Double, Double) -> Void)?
     /// Draws a sharp base map for a region, at a size in pixels, when zoomed in. Set by the app model.
@@ -65,6 +71,12 @@ final class GlobeController: NSObject {
     @ObservationIgnored private let weatherPatch: Patch
     @ObservationIgnored private let cameraNode = SCNNode()
     @ObservationIgnored private var link: CADisplayLink?
+    /// Whether the frame loop runs at full rate (while anything moves) or ticks over slowly (while all is still).
+    @ObservationIgnored private var fullRate = true
+    /// Keep the full rate until then, so a pause between gestures doesn't drop a frame.
+    @ObservationIgnored private var busyUntil: CFTimeInterval = 0
+    static let movingRate = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    static let idleRate = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 10)
 
     @ObservationIgnored private var latitude = 30.0
     @ObservationIgnored private var longitude = 0.0
@@ -147,7 +159,8 @@ final class GlobeController: NSObject {
         view.backgroundColor = .clear
         view.isOpaque = false
         view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = 60
+        // Up to 120 frames a second on ProMotion screens while the globe turns; SceneKit only draws when it changes.
+        view.preferredFramesPerSecond = 120
 
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:))))
@@ -163,6 +176,7 @@ final class GlobeController: NSObject {
 
         applyOrientation()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = Self.movingRate
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -239,6 +253,7 @@ final class GlobeController: NSObject {
     /// Turn the globe to a place. Keeps the current zoom unless `distance` is given. A long way between two
     /// close views rises up over the globe, turns, and comes down again, rather than skimming the ground.
     func flyTo(latitude: Double, longitude: Double, distance: Float? = nil, animated: Bool = true, duration: Double? = nil) {
+        wake()
         velocity = .zero
         let from = globe.simdOrientation
         let wasAt = from.inverse.act(SIMD3<Float>(0, 0, 1))
@@ -365,6 +380,7 @@ final class GlobeController: NSObject {
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         switch g.state {
         case .began:
+            wake()
             panning = true; velocity = .zero
             if flight != nil { flight = nil; syncCenterFromOrientation() }
         case .changed:
@@ -387,6 +403,7 @@ final class GlobeController: NSObject {
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
         switch g.state {
         case .began:
+            wake()
             pinching = true; velocity = .zero
             if flight != nil { flight = nil; syncCenterFromOrientation() }
             pinchStart = distance
@@ -460,11 +477,17 @@ final class GlobeController: NSObject {
         let zoomed = distance < Self.homeDistance * 0.8
         if zoomed != isZoomedIn { isZoomedIn = zoomed }
 
-        updateDetail(dt: dt)
+        let fading = updateDetail(dt: dt)
+        let moving = flight != nil || panning || pinching || abs(velocity.x) + abs(velocity.y) > 0.5
+        if moving || fading { busyUntil = link.timestamp + 0.5 }
+        setFullRate(link.timestamp < busyUntil)
 
         // A point is in front of the horizon when its depth toward the camera exceeds 1 / distance.
         let horizon = 1 / distance + 0.01
         let q = globe.simdOrientation
+        // Nothing has moved since the last frame: the markers and towns are where they were.
+        let state = ProjectionState(orientation: q, distance: distance, size: view.bounds.size, fit: fit)
+        guard state != lastProjection else { return }
         var next: [UUID: CGPoint] = [:]
         for m in markers {
             let p = q.act(Self.position(m.latitude, m.longitude))
@@ -473,7 +496,23 @@ final class GlobeController: NSObject {
         }
         if changed(next) { projected = next }
 
-        updateCities(q: q, horizon: horizon, now: link.timestamp)
+        // Only once the towns were picked for this very view can later idle frames skip it all.
+        let settled = updateCities(q: q, horizon: horizon, now: link.timestamp)
+        lastProjection = settled ? state : nil
+    }
+
+    /// Run the frame loop at full rate now, for something about to move.
+    private func wake() {
+        busyUntil = CACurrentMediaTime() + 0.5
+        setFullRate(true)
+    }
+
+    /// While nothing moves, a few ticks a second are enough to notice a patch arriving or a marker added;
+    /// the display link then stops waking the CPU 60–120 times a second for nothing.
+    private func setFullRate(_ on: Bool) {
+        guard on != fullRate else { return }
+        fullRate = on
+        link?.preferredFrameRateRange = on ? Self.movingRate : Self.idleRate
     }
 
     /// Where a point on the unit sphere (already turned with the globe) lands on screen, on the map shell.
@@ -488,8 +527,10 @@ final class GlobeController: NSObject {
     }
 
     /// Pick the towns worth naming a few times a second, and place them on screen every frame.
-    private func updateCities(q: simd_quatf, horizon: Float, now: CFTimeInterval) {
-        guard let cities, view.bounds.width > 0 else { return }
+    /// True when the towns were picked for exactly this view (or there are none to pick).
+    @discardableResult
+    private func updateCities(q: simd_quatf, horizon: Float, now: CFTimeInterval) -> Bool {
+        guard let cities, view.bounds.width > 0 else { return cities == nil }
         let center = q.inverse.act(SIMD3<Float>(0, 0, 1))
         let stale = lastCandidates.map { last in
             now - last.at > 0.25 && (simd_distance(last.center, center) > 1e-5 || abs(last.distance - distance) > 1e-5)
@@ -516,6 +557,7 @@ final class GlobeController: NSObject {
             if b.contains(pt) { next.append(CityPoint(index: i, point: pt)) }
         }
         if citiesChanged(next) { cityPoints = next }
+        return lastCandidates.map { simd_distance($0.center, center) <= 1e-5 && abs($0.distance - distance) <= 1e-5 } ?? false
     }
 
     private func citiesChanged(_ next: [CityPoint]) -> Bool {
@@ -539,7 +581,9 @@ final class GlobeController: NSObject {
 
     /// Once the globe settles while zoomed in, draw a sharp map and fetch sharp weather for the
     /// area in view, and lay them over the (much coarser) whole-world textures.
-    private func updateDetail(dt: CFTimeInterval) {
+    /// True while a patch or the world overlay is still fading in or out.
+    @discardableResult
+    private func updateDetail(dt: CFTimeInterval) -> Bool {
         let moving = flight != nil || panning || pinching || abs(velocity.x) + abs(velocity.y) > 0.5
         stillFor = moving ? 0 : stillFor + dt
 
@@ -558,18 +602,21 @@ final class GlobeController: NSObject {
         let street = shown && mapPatch.region != nil && mapPatch.street && covers(mapPatch)
         if street != showsStreetMap { showsStreetMap = street }
         let k = min(1, dt * (flight?.peak != nil ? 14 : 7))
-        fade(mapPatch.node, to: shown && mapPatch.region != nil && covers(mapPatch) ? 1 : 0, k)
+        var fading = fade(mapPatch.node, to: shown && mapPatch.region != nil && covers(mapPatch) ? 1 : 0, k)
         let sharpWeather = shown && weatherPatch.region != nil && covers(weatherPatch)
-        fade(weatherPatch.node, to: sharpWeather ? 1 : 0, k)
-        fade(overlayHolder, to: sharpWeather ? 0 : 1, k)
+        fading = fade(weatherPatch.node, to: sharpWeather ? 1 : 0, k) || fading
+        fading = fade(overlayHolder, to: sharpWeather ? 0 : 1, k) || fading
+        return fading
     }
 
-    private func fade(_ node: SCNNode, to target: CGFloat, _ k: Double) {
+    /// Move a node's opacity a step toward a target; false when it is already there.
+    private func fade(_ node: SCNNode, to target: CGFloat, _ k: Double) -> Bool {
         let o = node.opacity
-        guard abs(o - target) > 0.001 else { return }
+        guard abs(o - target) > 0.001 else { return false }
         SCNTransaction.begin(); SCNTransaction.disableActions = true
         node.opacity = abs(o - target) < 0.01 ? target : o + (target - o) * k
         SCNTransaction.commit()
+        return true
     }
 
     /// A bit more than is on screen, so some panning stays sharp, at about one texture pixel per screen pixel.

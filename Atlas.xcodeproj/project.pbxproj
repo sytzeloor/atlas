@@ -346,6 +346,7 @@
 				DEVELOPMENT_TEAM = 297KD3QX5Q;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Atlas-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Atlas;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Atlas opens the globe on where you are and shows the weather there.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -377,6 +378,7 @@
 				DEVELOPMENT_TEAM = 297KD3QX5Q;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Atlas-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Atlas;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Atlas opens the globe on where you are and shows the weather there.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

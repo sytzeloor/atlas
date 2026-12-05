@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftUI
+import UIKit
 import WidgetKit
 
 @MainActor @Observable
@@ -177,6 +178,10 @@ final class AppModel {
             self?.globe.cities = cities
         }
 
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimMemory() }
+        }
+
         await updateBase()
         // The appearance may have started the drawing first; wait for it (but not forever).
         for _ in 0..<80 where baseCache[dark] == nil { try? await Task.sleep(for: .milliseconds(100)) }
@@ -199,6 +204,27 @@ final class AppModel {
                 for p in places { await refresh(p) }
             }
         }
+    }
+
+    /// Back in the foreground after a while away: bring the night side, the layer and the forecasts up to date
+    /// at once, rather than at the next turn of the refresh loop. Each only fetches what has gone stale.
+    func becameActive() {
+        guard started else { return }
+        Task {
+            await updateNight()
+            await loadLayer()
+            for p in places { await refresh(p) }
+        }
+    }
+
+    /// Let go of everything that can be fetched or drawn again: other layers, the other appearance's world
+    /// map (kept on disk), and the weather of towns long out of view.
+    func trimMemory() {
+        let key = "\(layer)-\(dark)"
+        layerCache = layerCache.filter { $0.key == key }
+        baseCache = baseCache.filter { $0.key == dark }
+        let cutoff = Date().addingTimeInterval(-20 * 60)
+        for (i, at) in nearbyAt where at < cutoff { nearbyAt[i] = nil; nearby[i] = nil }
     }
 
     // MARK: Appearance
@@ -238,7 +264,8 @@ final class AppModel {
         }.value
         baseRendering = false
         guard let result else { return }
-        baseCache[want] = result.texture
+        // The other appearance's map is on disk; holding both would keep two 32 MB textures for a rare switch.
+        baseCache = [want: result.texture]
         if landMask == nil { landMask = result.landMask }
         await updateBase()   // apply it, or catch up with a switch made while drawing
     }
@@ -318,6 +345,20 @@ final class AppModel {
         failures[Place.pinID] = nil
         air[Place.pinID] = nil
         if selectedID == Place.pinID, let first = places.first { select(first) } else if selectedID == Place.pinID { selectedID = nil }
+    }
+
+    /// The place before or after the one on screen, round the list, as with ⌘[ and ⌘].
+    func selectAdjacent(_ step: Int) {
+        let list = places
+        guard !list.isEmpty else { return }
+        let i = list.firstIndex { $0.id == selected?.id } ?? 0
+        select(list[((i + step) % list.count + list.count) % list.count])
+    }
+
+    /// Fetch the place on screen again now, as with pull to refresh.
+    func refreshSelected() {
+        guard let place = selected else { return }
+        Task { await refresh(place, force: true) }
     }
 
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -480,6 +521,11 @@ final class AppModel {
             case .wind: image = try await Overlays.wind(dark: dark)
             }
             let now = Date()
+            // Old textures of other layers are fetched again anyway once stale; don't keep 8 MB each around.
+            layerCache = layerCache.filter { k, v in
+                guard let l = GlobeLayer.allCases.first(where: { k.hasPrefix("\($0)-") }) else { return false }
+                return now.timeIntervalSince(v.at) < l.lifetime
+            }
             layerCache[key] = (image, now)
             if self.layer == layer && self.dark == dark && lapse == nil { globe.setOverlay(image); stamp(layer, now); applied(key, now) }
         } catch {
@@ -518,7 +564,7 @@ final class AppModel {
     }
 
     private func stamp(_ layer: GlobeLayer, _ date: Date) {
-        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        let f = Formatters.date("HH:mm", timeZone: .current)
         switch layer {
         case .clouds: layerStamp = "Satellite, \(f.string(from: date))"
         case .rain: layerStamp = "Satellite estimate"

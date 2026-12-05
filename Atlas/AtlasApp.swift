@@ -14,5 +14,6 @@ struct AtlasApp: App {
                 .tint(Theme.ink)
                 .task { if !AtlasApp.isTesting { await model.start() } }
         }
+        .commands { GlobeCommands(model: model) }
     }
 }

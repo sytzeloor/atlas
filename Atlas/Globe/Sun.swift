@@ -41,10 +41,22 @@ enum Sun {
         // Night ink: a deep blue on the paper globe, near-black on the dark one.
         let (r, g, b): (Double, Double, Double) = dark ? (4, 8, 16) : (22, 38, 62)
         let strength = dark ? 0.55 : 0.36
+        // The sun's height is sin(lat)·sin(sun) + cos(lat)·cos(sun)·cos(hour angle): the latitude terms
+        // change by row and the hour angle by column, so work them out once each instead of per pixel.
+        let s = rad(sun.latitude), sinS = sin(s), cosS = cos(s)
+        let cosH = (0..<width).map { cos(rad(out.longitude($0) - sun.longitude)) }
         for y in 0..<height {
-            let lat = out.latitude(y)
+            let p = rad(out.latitude(y))
+            let a0 = sin(p) * sinS, a1 = cos(p) * cosS
+            // Whole rows deep in daylight or night need no per-pixel work at all.
+            let lowest = deg(asin(max(-1, min(1, a0 - abs(a1))))), highest = deg(asin(max(-1, min(1, a0 + abs(a1)))))
+            if darkness(elevation: lowest) <= 0.004 { continue }
+            if darkness(elevation: highest) >= 1 {
+                for x in 0..<width { out.set(x, y, r, g, b, alpha: strength) }
+                continue
+            }
             for x in 0..<width {
-                let a = darkness(elevation: elevation(latitude: lat, longitude: out.longitude(x), sun: sun))
+                let a = darkness(elevation: deg(asin(max(-1, min(1, a0 + a1 * cosH[x])))))
                 if a > 0.004 { out.set(x, y, r, g, b, alpha: a * strength) }
             }
         }

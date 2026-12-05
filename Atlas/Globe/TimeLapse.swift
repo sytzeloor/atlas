@@ -60,9 +60,8 @@ struct TimeLapse {
 
     /// "21:40", or "Yesterday 23:30" when the frame falls on another day.
     func label(timeZone: TimeZone = .current, now: Date = .now) -> String {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_GB"); f.timeZone = timeZone; f.dateFormat = "HH:mm"
-        let t = f.string(from: frame.time)
+        let cal = Formatters.calendar(timeZone)
+        let t = Formatters.date("HH:mm", timeZone: timeZone, locale: "en_GB").string(from: frame.time)
         return cal.isDate(frame.time, inSameDayAs: now) ? t : "Yesterday \(t)"
     }
 

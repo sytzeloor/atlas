@@ -13,7 +13,7 @@ struct Forecast {
         let uvIndex: Double?
     }
     struct Slot { let time: Date; let precipitation: Double }
-    struct Hour { let time: Date; let temperature: Double; let condition: WeatherCondition; let precipitationProbability: Int }
+    struct Hour: Equatable { let time: Date; let temperature: Double; let condition: WeatherCondition; let precipitationProbability: Int }
     struct Day {
         let date: Date
         let high: Double
@@ -42,34 +42,61 @@ struct Forecast {
     /// The next day of hours from now. A forecast kept from earlier still starts at the present hour.
     func upcomingHours(now: Date = Date()) -> [Hour] {
         guard !timeline.isEmpty else { return hours }
-        return Array(timeline.filter { $0.time > now.addingTimeInterval(-3600) }.prefix(25))
+        let from = now.addingTimeInterval(-3600)
+        // The timeline is in time order: skip to the first hour still to come instead of filtering all ten days.
+        guard let start = timeline.firstIndex(where: { $0.time > from }) else { return [] }
+        return Array(timeline[start..<min(start + 25, timeline.count)])
+    }
+
+    /// One cell of the next-24-hours strip: an hour, or the sun rising or setting between two hours.
+    enum StripItem: Equatable {
+        case hour(Hour)
+        case sun(Date, rising: Bool)
+        var time: Date {
+            switch self {
+            case .hour(let h): return h.time
+            case .sun(let t, _): return t
+            }
+        }
+    }
+
+    /// The next day of hours, with sunrise and sunset placed among them where they fall, still to come.
+    func strip(now: Date = Date()) -> [StripItem] {
+        let upcoming = upcomingHours(now: now)
+        guard let first = upcoming.first?.time, let last = upcoming.last?.time else { return [] }
+        var events: [StripItem] = []
+        for d in days {
+            if let rise = d.sunrise { events.append(.sun(rise, rising: true)) }
+            if let set = d.sunset { events.append(.sun(set, rising: false)) }
+        }
+        let shown = events.filter { $0.time > max(first, now) && $0.time <= last }
+        // A stable sort keeps an hour ahead of a sun event at the very same minute.
+        return (upcoming.map(StripItem.hour) + shown).enumerated()
+            .sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }
+            .map(\.element)
     }
 
     /// The hours of one day, in the forecast's own time zone.
     func hours(on day: Day) -> [Hour] {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
+        let cal = Formatters.calendar(timeZone)
         return timeline.filter { cal.isDate($0.time, inSameDayAs: day.date) }
     }
 
     // MARK: Formatting
 
     func time(_ date: Date) -> String {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
-        let c = cal.dateComponents([.hour, .minute], from: date)
-        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+        Formatters.date("HH:mm", timeZone: timeZone, locale: "en_US_POSIX").string(from: date)
     }
 
     /// "Wed 9 Dec", in the place's own time zone.
     func weekday(_ date: Date) -> String {
-        let f = DateFormatter(); f.timeZone = timeZone; f.locale = Locale(identifier: "en_GB"); f.dateFormat = "EEE d MMM"
-        return f.string(from: date)
+        Formatters.date("EEE d MMM", timeZone: timeZone, locale: "en_GB").string(from: date)
     }
 
     func dayName(_ day: Day, index: Int) -> String {
         if index == 0 { return "Today" }
         if index == 1 { return "Tomorrow" }
-        let f = DateFormatter(); f.timeZone = timeZone; f.locale = Locale(identifier: "en_GB"); f.dateFormat = "EEEE"
-        return f.string(from: day.date)
+        return Formatters.date("EEEE", timeZone: timeZone, locale: "en_GB").string(from: day.date)
     }
 
     // MARK: The one sentence on the sheet
