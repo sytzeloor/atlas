@@ -181,23 +181,21 @@ struct LayerPicker: View {
     }
 }
 
-/// Place names on the globe, set like the city names on a printed map: the user's own places, and the towns and
-/// cities around them, more and smaller ones the closer you zoom. Close in, each town shows its weather now.
+/// The weather now on the globe, as small chips centred on each spot: the user's own places in ink, so they
+/// stand out, and the towns around them on paper, more and smaller ones the closer you zoom. No names: the
+/// header says where you are, and up close the street map names its towns itself.
 struct GlobeLabels: View {
     @Environment(AppModel.self) private var model
-    /// The top of the screen under the header, where no label goes.
+    /// The top of the screen under the header, where no chip goes.
     var topInset: CGFloat = 0
 
     private struct Item: Identifiable {
-        enum Kind { case place(Place), city(Int32, City) }
+        enum Kind { case place(Place), city(City) }
         let id: String
         let kind: Kind
         let point: CGPoint
-        let offset: CGSize
         let selected: Bool
-        let text: String
         let weather: OpenMeteo.Now?
-        let rank: Int   // 0 the user's places, 1 big cities and capitals, 2 cities, 3 towns
     }
 
     var body: some View {
@@ -205,7 +203,7 @@ struct GlobeLabels: View {
             let (items, wanted) = layout(size: geo.size)
             ZStack(alignment: .topLeading) {
                 ForEach(items) { item in
-                    Button { tap(item) } label: { label(item) }
+                    Button { tap(item) } label: { chip(item) }
                         .buttonStyle(.plain)
                         .position(item.point)
                         .accessibilityLabel(spoken(item))
@@ -219,153 +217,77 @@ struct GlobeLabels: View {
     private func tap(_ item: Item) {
         switch item.kind {
         case .place(let p): model.select(p)
-        case .city(_, let c): model.inspect(city: c)
+        case .city(let c): model.inspect(city: c)
         }
     }
 
     private func spoken(_ item: Item) -> String {
-        var name = item.text
-        if case .city(_, let c) = item.kind { name = c.name }
+        let name: String
+        switch item.kind {
+        case .place(let p): name = p.name
+        case .city(let c): name = c.name
+        }
         guard let w = item.weather else { return name }
         return "\(name), \(w.condition.name), \(model.units.temp(w.temperature))"
     }
 
-    @ViewBuilder private func label(_ item: Item) -> some View {
-        if case .city = item.kind, item.text.isEmpty, let w = item.weather {
-            // Over the street map, which names the town itself: just its weather, beside the town's dot.
-            HStack(spacing: 3) {
-                chip(w)
-                Circle().fill(Theme.ink.opacity(0.75)).frame(width: 5, height: 5)
-            }
-            .offset(item.offset)
-        } else {
-            atlasLabel(item)
-        }
-    }
-
-    private func chip(_ w: OpenMeteo.Now) -> some View {
-            HStack(spacing: 3) {
-                Image(systemName: w.condition.symbol).font(.system(size: 11)).symbolRenderingMode(.hierarchical)
-                Text(model.units.temp(w.temperature)).font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 6).padding(.vertical, 2.5)
-            .background(Capsule().fill(Theme.paper.opacity(0.88)))
-            .overlay(Capsule().stroke(Theme.rule, lineWidth: 0.5))
-            .fixedSize()
-            .frame(width: 50, alignment: .trailing)
-    }
-
-    @ViewBuilder private func atlasLabel(_ item: Item) -> some View {
-        ZStack {
-            switch item.kind {
-            case .place(let place) where place.isPin:
-                // A dropped pin: a hollow mark, unlike the solid dots of saved places.
-                Image(systemName: "mappin")
-                    .font(.system(size: item.selected ? 17 : 14, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .shadow(color: Theme.paper, radius: 1.5)
-                    .offset(y: -7)
-            case .place:
-                Circle().fill(Theme.ink).frame(width: item.selected ? 9 : 6, height: item.selected ? 9 : 6)
-                if item.selected { Circle().stroke(Theme.ink, lineWidth: 1).frame(width: 18, height: 18) }
-            case .city:
-                Circle().fill(Theme.ink.opacity(0.7)).frame(width: item.rank == 3 ? 3 : 4, height: item.rank == 3 ? 3 : 4)
+    @ViewBuilder private func chip(_ item: Item) -> some View {
+        let mine: Bool = { if case .place = item.kind { return true } else { return false } }()
+        let pin: Bool = { if case .place(let p) = item.kind { return p.isPin } else { return false } }()
+        let size: CGFloat = item.selected ? 13 : mine ? 12 : 11.5
+        HStack(spacing: 3) {
+            if pin { Image(systemName: "mappin").font(.system(size: size - 1, weight: .semibold)) }
+            if let w = item.weather {
+                Image(systemName: w.condition.symbol).font(.system(size: size - 0.5)).symbolRenderingMode(.hierarchical)
+                Text(model.units.temp(w.temperature)).font(.system(size: size, weight: .semibold).monospacedDigit())
+            } else if !pin {
+                ProgressView().controlSize(.mini).tint(Theme.paper)
             }
         }
-        .frame(width: 24, height: 24)
-        .overlay(alignment: .center) {
-            HStack(spacing: 3) {
-                Text(item.text).font(font(item))
-                if let w = item.weather {
-                    Image(systemName: w.condition.symbol)
-                        .font(.system(size: item.rank == 0 ? 13 : 11.5, weight: .regular))
-                        .symbolRenderingMode(.hierarchical)
-                    Text(model.units.temp(w.temperature))
-                        .font(.system(size: item.rank == 0 ? 13.5 : 12, weight: .medium).monospacedDigit())
-                }
-            }
-            .foregroundStyle(item.rank >= 3 ? Theme.inkSoft : Theme.ink)
-            .shadow(color: Theme.paper, radius: 0.5).shadow(color: Theme.paper, radius: 1.5).shadow(color: Theme.paper, radius: 2.5)
-            .fixedSize()
-            .offset(item.offset)
-        }
+        .foregroundStyle(mine ? Theme.paper : Theme.ink)
+        .padding(.horizontal, item.selected ? 8 : 6).padding(.vertical, item.selected ? 4 : 2.5)
+        .background(Capsule().fill(mine ? Theme.ink : Theme.paper.opacity(0.88)))
+        .overlay(Capsule().stroke(mine ? Theme.paper.opacity(0.6) : Theme.rule, lineWidth: mine ? 1 : 0.5))
+        .shadow(color: .black.opacity(mine ? 0.18 : 0), radius: 3, y: 1)
+        .fixedSize()
     }
 
-    private func font(_ item: Item) -> Font {
-        switch item.rank {
-        case 0: return .serif(item.selected ? 15 : 13, item.selected ? .semibold : .medium)
-        case 1: return .serif(13, .medium)
-        case 2: return .serif(12)
-        default: return .serif(11)
-        }
-    }
-
-    /// Estimated width of a label, to keep labels from overlapping.
-    private static func width(_ text: String, rank: Int, weather: Bool, selected: Bool) -> CGFloat {
-        let perChar: CGFloat = rank == 0 ? (selected ? 8.4 : 7.0) : rank == 1 ? 7.0 : rank == 2 ? 6.4 : 5.9
-        return CGFloat(text.count) * perChar + (weather ? 44 : 0)
-    }
-
-    /// Put each label to the right of its dot, or somewhere free if that spot is taken. The user's places
-    /// go first, then towns in order of size, each only where it has room.
+    /// The user's places go first, then towns in order of size, each only where it has room.
     private func layout(size: CGSize) -> (items: [Item], wanted: [Int32]) {
         let selected = model.selected?.id
         let ordered = model.places.sorted { ($0.id == selected ? 0 : 1) < ($1.id == selected ? 0 : 1) }
         let screen = CGRect(x: 0, y: topInset, width: size.width, height: max(size.height - topInset, 0))
         var boxes: [CGRect] = []
         var items: [Item] = []
-        var placePoints: [CGPoint] = []
         var wanted: [Int32] = []
 
-        func place(_ point: CGPoint, w: CGFloat, h: CGFloat, strict: Bool) -> CGSize? {
-            let candidates = [CGSize(width: 9 + w / 2, height: 0), CGSize(width: -9 - w / 2, height: 0),
-                              CGSize(width: 0, height: -14), CGSize(width: 0, height: 14)]
-            for c in candidates {
-                let r = CGRect(x: point.x + c.width - w / 2 - 4, y: point.y + c.height - h / 2, width: w + 8, height: h)
-                let onScreen = r.minX >= 4 && r.maxX <= size.width - 4 && r.minY >= topInset && r.maxY <= size.height
-                // A town's own dot counts too, so names never sit on another town.
-                if onScreen && !boxes.contains(where: { $0.intersects(r) }) { boxes.append(r); return c }
-            }
-            if strict { return nil }
-            let c = candidates[0]
-            boxes.append(CGRect(x: point.x + c.width - w / 2 - 4, y: point.y + c.height - h / 2, width: w + 8, height: h))
-            return c
-        }
-
         for p in ordered {
-            // Only places whose dot is on screen; a label without its dot would point nowhere.
             guard let point = model.globe.projected[p.id], screen.contains(point) else { continue }
             let isSel = p.id == selected
-            let forecast = model.forecasts[p.id]
-            let weather = forecast.map { OpenMeteo.Now(temperature: $0.current.temperature, condition: $0.current.condition) }
-            let w = Self.width(p.name, rank: 0, weather: true, selected: isSel)
-            let offset = place(point, w: w, h: 16, strict: false) ?? .zero
-            boxes.append(CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10))
-            placePoints.append(point)
-            items.append(Item(id: p.id.uuidString, kind: .place(p), point: point, offset: offset, selected: isSel,
-                              text: p.name, weather: weather, rank: 0))
+            let weather = model.forecasts[p.id].map { OpenMeteo.Now(temperature: $0.current.temperature, condition: $0.current.condition) }
+            let box = CGRect(x: point.x - 34, y: point.y - 12, width: 68, height: 24)
+            // Your own places always show; only another of your places can be hidden, by the selected one.
+            if !isSel, boxes.contains(where: { $0.intersects(box) }) { continue }
+            boxes.append(box)
+            items.append(Item(id: p.id.uuidString, kind: .place(p), point: point, selected: isSel, weather: weather))
         }
 
         guard let cities = model.globe.cities else { return (items, []) }
         let placeNames = Set(model.places.map(\.name))
-        // Towns are not named, only their weather now, beside a small dot: the same at every zoom, on the
-        // atlas map and on the street map (which names towns itself, to the right of its dots).
         let limit = size.width > 600 ? 28 : 18
         var shown = 0
         for cp in model.globe.cityPoints where shown < limit {
             let city = cities.all[Int(cp.index)]
             // The user's own place stands for the town it is in.
-            if placeNames.contains(city.name) || placePoints.contains(where: { hypot($0.x - cp.point.x, $0.y - cp.point.y) < 18 }) { continue }
-            let chip = CGRect(x: cp.point.x - 56, y: cp.point.y - 10, width: 60, height: 20)
-            guard screen.contains(chip), !boxes.contains(where: { $0.intersects(chip) }) else { continue }
+            if placeNames.contains(city.name) { continue }
+            let box = CGRect(x: cp.point.x - 30, y: cp.point.y - 10, width: 60, height: 20)
+            guard screen.contains(box), !boxes.contains(where: { $0.intersects(box) }) else { continue }
             // A town still loading keeps its place, so the chips don't shuffle as the weather comes in.
-            boxes.append(chip)
+            boxes.append(box)
             shown += 1
             wanted.append(cp.index)
             guard let weather = model.nearby[cp.index] else { continue }
-            items.append(Item(id: "c\(cp.index)", kind: .city(cp.index, city), point: cp.point, offset: CGSize(width: -26.5, height: 0),
-                              selected: false, text: "", weather: weather, rank: 3))
+            items.append(Item(id: "c\(cp.index)", kind: .city(city), point: cp.point, selected: false, weather: weather))
         }
         return (items, wanted)
     }
