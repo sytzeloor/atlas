@@ -40,11 +40,28 @@ struct MapPalette {
     typealias RGB = (UInt8, UInt8, UInt8)
     let sea: RGB, land: RGB, coast: RGB, ink: RGB
     let graticule: CGFloat, borders: CGFloat
+    /// Land by height and sea by depth, in metres, for the shaded relief.
+    var landRamp: Ramp, seaRamp: Ramp
+    /// How strongly slopes are lit and shadowed.
+    var landShade: Float, seaShade: Float
 
-    static let light = MapPalette(sea: (0xBA, 0xCF, 0xDD), land: (0xE1, 0xE7, 0xD8), coast: (0x8F, 0xA6, 0xB5),
-                                  ink: (0x1F, 0x34, 0x42), graticule: 0.07, borders: 0.2)
-    static let dark = MapPalette(sea: (0x1A, 0x2D, 0x3B), land: (0x2E, 0x3B, 0x35), coast: (0x58, 0x71, 0x82),
-                                 ink: (0xE4, 0xEB, 0xEE), graticule: 0.06, borders: 0.16)
+    static let light = MapPalette(
+        sea: (0xBA, 0xCF, 0xDD), land: (0xE1, 0xE7, 0xD8), coast: (0x8F, 0xA6, 0xB5),
+        ink: (0x1F, 0x34, 0x42), graticule: 0.07, borders: 0.2,
+        landRamp: Ramp(stops: [(0, Ramp.hex(0xD9E4CF)), (250, Ramp.hex(0xE1E7D3)), (700, Ramp.hex(0xE9E6CE)),
+                               (1500, Ramp.hex(0xE2D6BC)), (2600, Ramp.hex(0xD3C3AA)), (3800, Ramp.hex(0xDCD5CB)),
+                               (5200, Ramp.hex(0xF6F6F2))]),
+        seaRamp: Ramp(stops: [(0, Ramp.hex(0xCADDE8)), (150, Ramp.hex(0xC1D6E3)), (1200, Ramp.hex(0xB3CADA)),
+                              (3500, Ramp.hex(0xA5BED1)), (5500, Ramp.hex(0x98B3C9)), (8000, Ramp.hex(0x86A3BC))]),
+        landShade: 0.6, seaShade: 0.45)
+    static let dark = MapPalette(
+        sea: (0x1A, 0x2D, 0x3B), land: (0x2E, 0x3B, 0x35), coast: (0x58, 0x71, 0x82),
+        ink: (0xE4, 0xEB, 0xEE), graticule: 0.06, borders: 0.16,
+        landRamp: Ramp(stops: [(0, Ramp.hex(0x2C3B33)), (400, Ramp.hex(0x323F37)), (1200, Ramp.hex(0x3B4139)),
+                               (2400, Ramp.hex(0x46443D)), (3800, Ramp.hex(0x55554F)), (5200, Ramp.hex(0x6C7072))]),
+        seaRamp: Ramp(stops: [(0, Ramp.hex(0x24404F)), (150, Ramp.hex(0x1F3746)), (1200, Ramp.hex(0x1A2E3C)),
+                              (4000, Ramp.hex(0x152835)), (7000, Ramp.hex(0x10202B))]),
+        landShade: 0.75, seaShade: 0.55)
 }
 
 extension Font {
@@ -87,7 +104,7 @@ struct Ramp {
         return Color(.sRGB, red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
     }
 
-    private static func hex(_ h: UInt32) -> (Double, Double, Double) {
+    static func hex(_ h: UInt32) -> (Double, Double, Double) {
         (Double((h >> 16) & 0xFF), Double((h >> 8) & 0xFF), Double(h & 0xFF))
     }
 

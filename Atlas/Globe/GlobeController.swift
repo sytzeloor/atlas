@@ -11,26 +11,46 @@ final class GlobeController: NSObject {
     struct Marker: Equatable { let id: UUID; let latitude: Double; let longitude: Double }
 
     static let homeDistance: Float = 4.6
-    /// About 220 km above the ground: a view some 120 km across on a phone.
-    static let closestDistance: Float = 1.035
+    /// About 150 km above the ground: a view some 80 km across on a phone, 40 km each way.
+    static let closestDistance: Float = 1.021
     static let farthestDistance: Float = 7
+    /// Where a place is shown when picked: a view a few hundred kilometres across, a small country.
+    static let placeDistance: Float = 1.12
+    /// The radius of the sharp map patch; labels are pinned to it so they sit exactly on its towns.
+    static let mapRadius: Float = 1.001
 
     /// Screen positions of the markers on the visible side of the globe.
     private(set) var projected: [UUID: CGPoint] = [:]
     /// True when zoomed in past the whole-globe view.
     private(set) var isZoomedIn = false
+    /// Screen positions of the towns and cities worth naming in view, most important first.
+    private(set) var cityPoints: [CityPoint] = []
+    /// True while the sharp map up close is Apple's street map, which names towns itself.
+    private(set) var showsStreetMap = false
+    /// Roughly how many kilometres across the view is, in steps, for how much to label.
+    private(set) var viewKilometres = 20_000
+    struct CityPoint: Equatable { let index: Int32; let point: CGPoint }
+    @ObservationIgnored var cities: Cities?
+    @ObservationIgnored private var cityCandidates: [Int32] = []
+    @ObservationIgnored private var lastCandidates: (center: SIMD3<Float>, distance: Float, at: CFTimeInterval)?
 
     @ObservationIgnored let view = SCNView(frame: .zero)
     @ObservationIgnored var markers: [Marker] = []
     /// Called with the coordinate of a single tap on the globe.
     @ObservationIgnored var onTap: ((Double, Double) -> Void)?
-    /// Draws a sharp base map for a region when zoomed in. Set by the app model.
-    var detailRenderer: ((BaseMap.Region) async -> CGImage?)? {
+    /// Draws a sharp base map for a region, at a size in pixels, when zoomed in. Set by the app model.
+    /// The last argument is how many texture pixels make a screen point, for text drawn into the map.
+    /// It answers with the image, and whether it is a street map that names its own towns.
+    var detailRenderer: ((BaseMap.Region, Int, Int, CGFloat) async -> (image: CGImage, street: Bool)?)? {
         get { mapPatch.render } set { mapPatch.render = newValue }
     }
     /// Fetches sharp clouds or rain for a region when zoomed in; nil for layers without close-up detail.
     var overlayDetailRenderer: ((BaseMap.Region) async -> CGImage?)? {
-        get { weatherPatch.render } set { weatherPatch.render = newValue; weatherPatch.invalidate() }
+        didSet {
+            let r = overlayDetailRenderer
+            weatherPatch.render = r.map { r in { region, _, _, _ in await r(region).map { ($0, false) } } }
+            weatherPatch.invalidate()
+        }
     }
 
     @ObservationIgnored private let scene = SCNScene()
@@ -40,7 +60,7 @@ final class GlobeController: NSObject {
     /// Holds the world overlay, so close zoom can hide it while a sharp patch stands in.
     @ObservationIgnored private let overlayHolder = SCNNode()
     /// The night side, a soft shadow over everything else.
-    @ObservationIgnored private let night = SCNNode(geometry: GlobeController.shell(radius: 1.0085, border: false))
+    @ObservationIgnored private let night = SCNNode(geometry: GlobeController.shell(radius: 1.0024, border: false))
     @ObservationIgnored private let mapPatch: Patch
     @ObservationIgnored private let weatherPatch: Patch
     @ObservationIgnored private let cameraNode = SCNNode()
@@ -59,6 +79,8 @@ final class GlobeController: NSObject {
     private struct Flight {
         let from: simd_quatf, to: simd_quatf
         let fromDistance: Float, toDistance: Float
+        /// For a long way: rise to this distance, turn, and come down again.
+        let peak: Float?
         let start: CFTimeInterval, duration: CFTimeInterval
     }
     @ObservationIgnored private var flight: Flight?
@@ -77,14 +99,15 @@ final class GlobeController: NSObject {
         sphere.materials = [m]
         earth = SCNNode(geometry: sphere)
 
-        let mapNode = SCNNode(geometry: Self.shell(radius: 1.002, border: true))
+        // The shells sit just above the ground, so even right up close they line up with it and with each other.
+        let mapNode = SCNNode(geometry: Self.shell(radius: CGFloat(Self.mapRadius), border: true))
         mapNode.renderingOrder = 1
         mapPatch = Patch(node: mapNode)
 
-        overlay = SCNNode(geometry: Self.shell(radius: 1.006, border: false))
+        overlay = SCNNode(geometry: Self.shell(radius: 1.0016, border: false))
         overlay.renderingOrder = 2
 
-        let weatherNode = SCNNode(geometry: Self.shell(radius: 1.007, border: true))
+        let weatherNode = SCNNode(geometry: Self.shell(radius: 1.0019, border: true))
         weatherNode.renderingOrder = 3
         weatherPatch = Patch(node: weatherNode)
 
@@ -213,22 +236,39 @@ final class GlobeController: NSObject {
     /// Drop the sharp clouds or rain (new data, or another layer); they are fetched again when needed.
     func invalidateOverlayDetail() { weatherPatch.invalidate() }
 
-    /// Turn the globe to a place. Keeps the current zoom unless `distance` is given.
-    func flyTo(latitude: Double, longitude: Double, distance: Float? = nil, animated: Bool = true) {
+    /// Turn the globe to a place. Keeps the current zoom unless `distance` is given. A long way between two
+    /// close views rises up over the globe, turns, and comes down again, rather than skimming the ground.
+    func flyTo(latitude: Double, longitude: Double, distance: Float? = nil, animated: Bool = true, duration: Double? = nil) {
         velocity = .zero
         let from = globe.simdOrientation
+        let wasAt = from.inverse.act(SIMD3<Float>(0, 0, 1))
         self.latitude = min(max(latitude, -80), 80)
         self.longitude = longitude
         let target = distance.map(Self.clampDistance) ?? self.distance
         if animated && !UIAccessibility.isReduceMotionEnabled {
+            let angle = Double(acos(min(max(simd_dot(simd_normalize(wasAt), Self.position(self.latitude, longitude)), -1), 1)))
+            let peak = Self.flightPeak(from: self.distance, to: target, angle: angle)
             let far = Double(max(self.distance, target))
-            flight = Flight(from: from, to: orientation(), fromDistance: self.distance, toDistance: target,
-                            start: CACurrentMediaTime(), duration: far < 2.5 ? 0.8 : 1.1)
+            let time = duration ?? (peak != nil ? 1.4 + 1.5 * min(angle / (.pi / 2), 1) : far < 2.5 ? 0.8 : 1.1)
+            flight = Flight(from: from, to: orientation(), fromDistance: self.distance, toDistance: target, peak: peak,
+                            start: CACurrentMediaTime(), duration: time)
         } else {
             flight = nil
             setDistance(target)
             applyOrientation()
         }
+    }
+
+    /// True while flying to (about) this coordinate.
+    func isHeading(toLatitude lat: Double, longitude lon: Double) -> Bool {
+        flight != nil && abs(latitude - min(max(lat, -80), 80)) < 0.05 && abs(Self.wrap(longitude - lon)) < 0.05
+    }
+
+    /// How high to rise between two views `angle` radians apart: enough to see both, at most the whole globe.
+    /// Nil when the way is short enough to fly straight.
+    static func flightPeak(from a: Float, to b: Float, angle: Double) -> Float? {
+        let height = min(Float(angle) * 2.4, homeDistance - 1)
+        return height > (max(a, b) - 1) * 1.3 ? 1 + height : nil
     }
 
     func zoom(by factor: Float) {
@@ -387,7 +427,15 @@ final class GlobeController: NSObject {
         let dt = lastTick == 0 ? 1 / 60 : min(link.timestamp - lastTick, 1 / 20)
         lastTick = link.timestamp
 
-        if let f = flight {
+        if let f = flight, let peak = f.peak {
+            let t = min((link.timestamp - f.start) / f.duration, 1)
+            // Turn mostly while high up; rise in the first half and come down in the second, evenly in height.
+            applyOrientation(simd_slerp(f.from, f.to, Float(smoothstep(0.12, 0.88, t))))
+            let a = log(f.fromDistance - 1), p = log(peak - 1), b = log(f.toDistance - 1)
+            let h = t < 0.5 ? a + (p - a) * Float(smoothstep(0, 0.5, t)) : p + (b - p) * Float(smoothstep(0.5, 1, t))
+            setDistance(1 + exp(h))
+            if t >= 1 { flight = nil }
+        } else if let f = flight {
             let t = min((link.timestamp - f.start) / f.duration, 1)
             let eased = Float(t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2)
             applyOrientation(simd_slerp(f.from, f.to, eased))
@@ -421,10 +469,61 @@ final class GlobeController: NSObject {
         for m in markers {
             let p = q.act(Self.position(m.latitude, m.longitude))
             guard p.z > horizon else { continue }
-            let s = view.projectPoint(SCNVector3(p.x, p.y, p.z))
-            next[m.id] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+            next[m.id] = screenPoint(p)
         }
         if changed(next) { projected = next }
+
+        updateCities(q: q, horizon: horizon, now: link.timestamp)
+    }
+
+    /// Where a point on the unit sphere (already turned with the globe) lands on screen, on the map shell.
+    private func screenPoint(_ p: SIMD3<Float>) -> CGPoint {
+        let s = view.projectPoint(SCNVector3(p * Self.mapRadius))
+        return CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+    }
+
+    /// The width of the view across the middle, in kilometres.
+    private var viewWidthKilometres: Double {
+        degreesPerPoint * Double(view.bounds.width) * 111.2
+    }
+
+    /// Pick the towns worth naming a few times a second, and place them on screen every frame.
+    private func updateCities(q: simd_quatf, horizon: Float, now: CFTimeInterval) {
+        guard let cities, view.bounds.width > 0 else { return }
+        let center = q.inverse.act(SIMD3<Float>(0, 0, 1))
+        let stale = lastCandidates.map { last in
+            now - last.at > 0.25 && (simd_distance(last.center, center) > 1e-5 || abs(last.distance - distance) > 1e-5)
+        } ?? true
+        if stale {
+            lastCandidates = (center, distance, now)
+            let b = view.bounds
+            let horizonDeg = Double(acos(min(1 / distance, 1))) * 180 / .pi
+            let radius = min(degreesPerPoint * Double(hypot(b.width, b.height)) / 2, horizonDeg)
+            let lat = Double(asin(max(-1, min(1, center.y)))) * 180 / .pi, lon = Double(atan2(center.x, center.z)) * 180 / .pi
+            cityCandidates = cities.near(latitude: lat, longitude: lon, radius: radius, limit: 160)
+            let km = Int(viewWidthKilometres)
+            // In steps, so the labels redraw only when the scale really changes.
+            let stepped = km < 2000 ? (km / 25) * 25 : (km / 500) * 500
+            if stepped != viewKilometres { viewKilometres = stepped }
+        }
+        let b = view.bounds.insetBy(dx: -20, dy: -20)
+        var next: [CityPoint] = []
+        next.reserveCapacity(cityCandidates.count)
+        for i in cityCandidates {
+            let p = q.act(cities.positions[Int(i)])
+            guard p.z > horizon else { continue }
+            let pt = screenPoint(p)
+            if b.contains(pt) { next.append(CityPoint(index: i, point: pt)) }
+        }
+        if citiesChanged(next) { cityPoints = next }
+    }
+
+    private func citiesChanged(_ next: [CityPoint]) -> Bool {
+        guard next.count == cityPoints.count else { return true }
+        for (a, b) in zip(next, cityPoints) {
+            if a.index != b.index || abs(a.point.x - b.point.x) > 0.25 || abs(a.point.y - b.point.y) > 0.25 { return true }
+        }
+        return false
     }
 
     private func changed(_ next: [UUID: CGPoint]) -> Bool {
@@ -448,11 +547,14 @@ final class GlobeController: NSObject {
         if close, stillFor > 0.15 {
             if flight == nil && !panning { syncCenterFromOrientation() }
             let want = wantedRegion()
-            for patch in [mapPatch, weatherPatch] where patch.needsNew(want) { patch.request(want) }
+            for patch in [mapPatch, weatherPatch] where patch.needsNew(want.region) { patch.request(want.region, want.width, want.height, want.scale) }
         }
 
-        let shown = distance < Self.detailBelow + 0.2
-        let k = min(1, dt * 7)
+        // On a long flight the patches belong to where it left; let them go at once rather than hang as a square.
+        let shown = distance < Self.detailBelow + 0.2 && flight?.peak == nil
+        let street = shown && mapPatch.region != nil && mapPatch.street
+        if street != showsStreetMap { showsStreetMap = street }
+        let k = min(1, dt * (flight?.peak != nil ? 14 : 7))
         fade(mapPatch.node, to: shown && mapPatch.region != nil ? 1 : 0, k)
         let sharpWeather = shown && weatherPatch.region != nil
         fade(weatherPatch.node, to: sharpWeather ? 1 : 0, k)
@@ -467,18 +569,29 @@ final class GlobeController: NSObject {
         SCNTransaction.commit()
     }
 
-    private func wantedRegion() -> BaseMap.Region {
-        let b = view.bounds
-        // Cover about twice what is on screen, so a little panning stays sharp.
-        let halfSpan = degreesPerPoint * Double(max(b.width, b.height)) / 2 * 2.2
-        return Self.detailRegion(latitude: latitude, longitude: longitude, halfSpan: halfSpan)
+    /// A bit more than is on screen, so some panning stays sharp, at about one texture pixel per screen pixel.
+    private func wantedRegion() -> (region: BaseMap.Region, width: Int, height: Int, scale: CGFloat) {
+        let b = view.bounds, k = degreesPerPoint, cover = 1.6
+        let cosLat = max(cos(latitude * .pi / 180), 0.25)
+        let region = Self.detailRegion(latitude: latitude, longitude: longitude,
+                                       latHalf: k * Double(b.height) / 2 * cover, lonHalf: k * Double(b.width) / 2 * cover / cosLat)
+        // Pixels for what the region really covers (it is capped far out), at the screen's scale, at most 4096 on a side.
+        let scale = Double(view.contentScaleFactor)
+        var w = (region.east - region.west) * cosLat / k * scale, h = (region.north - region.south) / k * scale
+        let fit = min(1, 4096 / max(w, h)); w *= fit; h *= fit
+        return (region, max(Int(w), 64), max(Int(h), 64), CGFloat(scale * fit))
     }
 
     /// The area a close-zoom patch covers around a centre, `halfSpan` degrees of latitude each way.
     static func detailRegion(latitude lat: Double, longitude: Double, halfSpan: Double) -> BaseMap.Region {
-        let latHalf = min(max(halfSpan, 0.25), 40)
+        detailRegion(latitude: lat, longitude: longitude, latHalf: halfSpan, lonHalf: halfSpan / max(cos(lat * .pi / 180), 0.25))
+    }
+
+    /// The area a close-zoom patch covers around a centre, so many degrees each way.
+    static func detailRegion(latitude lat: Double, longitude: Double, latHalf: Double, lonHalf: Double) -> BaseMap.Region {
+        let latHalf = min(max(latHalf, 0.25), 40)
         let lon = wrap(longitude)
-        let lonHalf = min(latHalf / max(cos(lat * .pi / 180), 0.25), 90)
+        let lonHalf = min(max(lonHalf, 0.25), 90)
         // Clamped at the date line, so what is drawn and where it is laid down always agree.
         return BaseMap.Region(south: max(lat - latHalf, -89.9), north: min(lat + latHalf, 89.9),
                               west: lon - lonHalf, east: lon + lonHalf).clamped
@@ -487,8 +600,9 @@ final class GlobeController: NSObject {
     /// One sharp texture for part of the globe, laid on its own transparent shell.
     @MainActor private final class Patch {
         let node: SCNNode
-        var render: ((BaseMap.Region) async -> CGImage?)?
+        var render: ((BaseMap.Region, Int, Int, CGFloat) async -> (image: CGImage, street: Bool)?)?
         private(set) var region: BaseMap.Region?
+        private(set) var street = false
         private var pending = false
         private var generation = 0
         private var lastTry: (region: BaseMap.Region, at: Date)?
@@ -497,7 +611,7 @@ final class GlobeController: NSObject {
 
         func invalidate() {
             generation += 1
-            region = nil; pending = false; lastTry = nil
+            region = nil; pending = false; lastTry = nil; street = false
         }
 
         /// True when the wanted area has moved away from (or zoomed past) what this patch covers.
@@ -510,23 +624,23 @@ final class GlobeController: NSObject {
 
         private func differs(_ cur: BaseMap.Region, _ want: BaseMap.Region) -> Bool {
             let latSpan = cur.north - cur.south, wantSpan = want.north - want.south
-            if latSpan > wantSpan * 1.8 || latSpan < wantSpan * 0.8 { return true }   // zoomed in or out since
+            if latSpan > wantSpan * 1.6 || latSpan < wantSpan * 0.8 { return true }   // zoomed in or out since
             let lonSpan = cur.east - cur.west
             let dLat = (want.north + want.south) / 2 - (cur.north + cur.south) / 2
             let dLon = GlobeController.wrap((want.west + want.east) / 2 - (cur.east + cur.west) / 2)
-            return abs(dLat) > latSpan * 0.22 || abs(dLon) > lonSpan * 0.22
+            return abs(dLat) > latSpan * 0.14 || abs(dLon) > lonSpan * 0.14
         }
 
-        func request(_ want: BaseMap.Region) {
+        func request(_ want: BaseMap.Region, _ width: Int, _ height: Int, _ scale: CGFloat) {
             guard let render else { return }
             pending = true
             lastTry = (want, Date())
             let generation = self.generation
             Task { [weak self] in
-                let image = await render(want)
+                let image = await render(want, width, height, scale)
                 guard let self, generation == self.generation else { return }
                 self.pending = false
-                if let image { self.show(image, want) }
+                if let image { self.show(image.image, want); self.street = image.street }
             }
         }
 

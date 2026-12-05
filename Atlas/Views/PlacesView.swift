@@ -97,7 +97,7 @@ private struct SettingsSection: View {
         } header: {
             Text("Settings")
         } footer: {
-            Text("Forecasts by Open-Meteo. Clouds and rain from NASA GIBS and EUMETSAT. Maps from Natural Earth.")
+            Text("Forecasts by Open-Meteo. Clouds and rain from NASA GIBS and EUMETSAT. Maps from Natural Earth, relief from Mapzen terrain tiles, place names from GeoNames, street map by Apple Maps.")
                 .font(.ui(12))
         }
         .font(.ui(16))

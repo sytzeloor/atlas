@@ -33,7 +33,7 @@ struct ForecastPanel: View {
                         if let air = model.air[place.id], air.index(us: false) != nil || !air.pollen.isEmpty {
                             Part(air.pollen.isEmpty ? "Air" : "Air and pollen") { AirPanel(air: air) }
                         }
-                        Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Air quality from CAMS via Open-Meteo. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG.")
+                        Text("Forecast by Open-Meteo.com (CC BY 4.0) using national weather services' models. Air quality from CAMS via Open-Meteo. Clouds from NASA GIBS and EUMETSAT. Rain on the globe from NASA IMERG. Place names from GeoNames (CC BY 4.0); relief from Mapzen terrain tiles (SRTM, GMTED2010, ETOPO1); street map by Apple Maps.")
                             .font(.ui(11.5))
                             .foregroundStyle(Theme.faint)
                             .padding(.top, 22)

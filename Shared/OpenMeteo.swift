@@ -7,6 +7,40 @@ enum OpenMeteo {
         var errorDescription: String? { "The forecast service didn't answer. Check your connection and try again." }
     }
 
+    // MARK: Weather now, for many places at once
+
+    struct Now: Equatable, Sendable {
+        let temperature: Double
+        let condition: WeatherCondition
+    }
+
+    /// The weather right now at each point, in one request, in the same order.
+    static func now(at points: [(lat: Double, lon: Double)]) async throws -> [Now] {
+        guard !points.isEmpty else { return [] }
+        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        c.queryItems = [
+            .init(name: "latitude", value: points.map { String(format: "%.3f", $0.lat) }.joined(separator: ",")),
+            .init(name: "longitude", value: points.map { String(format: "%.3f", $0.lon) }.joined(separator: ",")),
+            .init(name: "current", value: "temperature_2m,weather_code,is_day"),
+        ]
+        let (data, response) = try await URLSession.shared.data(from: c.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.badResponse }
+        return try parseNow(data)
+    }
+
+    /// One place comes back as an object, several as a list.
+    static func parseNow(_ data: Data) throws -> [Now] {
+        struct Item: Decodable {
+            struct C: Decodable { let temperature_2m: Double?; let weather_code: Int?; let is_day: Int? }
+            let current: C
+        }
+        let items = try (try? JSONDecoder().decode([Item].self, from: data)) ?? [JSONDecoder().decode(Item.self, from: data)]
+        return items.map {
+            Now(temperature: $0.current.temperature_2m ?? .nan,
+                condition: WeatherCondition(code: $0.current.weather_code ?? 3, isDay: ($0.current.is_day ?? 1) == 1))
+        }
+    }
+
     // MARK: Forecast
 
     static func forecast(latitude: Double, longitude: Double) async throws -> (Forecast, String) {

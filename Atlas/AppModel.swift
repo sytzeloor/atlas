@@ -56,6 +56,13 @@ final class AppModel {
     @ObservationIgnored private var lapseTask: Task<Void, Never>?
     var showPlaces = false
 
+    /// The weather right now in towns on screen, when zoomed in close, by index into the globe's cities.
+    var nearby: [Int32: OpenMeteo.Now] = [:]
+    @ObservationIgnored private var nearbyAt: [Int32: Date] = [:]
+    @ObservationIgnored private var nearbyTask: Task<Void, Never>?
+    /// Show the weather in the towns on screen once the view is at most this many kilometres across.
+    static let nearbyBelowKilometres = 900
+
     /// How temperatures, wind and rain are shown. Follows the region until the user picks.
     var units: Units = .metric {
         didSet {
@@ -87,6 +94,8 @@ final class AppModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let cache: ForecastCache
     @ObservationIgnored private var located = false
+    /// While the world map is first being drawn, picking a place waits to fly there until it is ready.
+    @ObservationIgnored private var holdFlight = false
     @ObservationIgnored private let shared: UserDefaults?
 
     /// `shared` is the App Group the home screen widget reads; nil keeps the widget out of it (tests).
@@ -101,9 +110,20 @@ final class AppModel {
         }
         if defaults.object(forKey: Self.nightKey) != nil { showNight = defaults.bool(forKey: Self.nightKey) }
         globe.onTap = { [weak self] lat, lon in self?.inspect(latitude: lat, longitude: lon) }
-        globe.detailRenderer = { [weak self] region in
-            let palette: MapPalette = self?.dark == true ? .dark : .light
-            return await Task.detached(priority: .userInitiated) { BaseMap.renderPatch(region, palette: palette) }.value
+        globe.detailRenderer = { [weak self] region, width, height, scale in
+            let dark = self?.dark == true
+            let palette: MapPalette = dark ? .dark : .light
+            // Close in, Apple Maps (towns, roads, woods); farther out, the drawn atlas map. Both with shaded relief.
+            if region.north - region.south < AppleMap.belowSpan {
+                let relief = await Relief.field(for: region, width: width / 3, height: height / 3)
+                if let image = await AppleMap.render(region, width: width, height: height, scale: scale, dark: dark, relief: relief) {
+                    return (image, true)
+                }
+            }
+            let relief = await Relief.field(for: region, width: width / 2, height: height / 2)
+            return await Task.detached(priority: .userInitiated) {
+                BaseMap.renderPatch(region, width: width, height: height, palette: palette, relief: relief).map { ($0, false) }
+            }.value
         }
         if let data = defaults.data(forKey: Self.storeKey),
            let list = try? JSONDecoder().decode([Place].self, from: data) {
@@ -147,10 +167,26 @@ final class AppModel {
             self.locationUnavailable = true
             if self.selectedID == nil, let first = self.saved.first { self.select(first) }
         }
+        holdFlight = true
         location.start()
-        if let place = selected { globe.flyTo(latitude: place.latitude, longitude: place.longitude, animated: false) }
+        // Open on the whole globe, turned a little way off, then fly in to where the user is.
+        if let place = selected {
+            globe.flyTo(latitude: max(min(place.latitude, 45), -45) * 0.6, longitude: place.longitude - 45,
+                        distance: GlobeController.homeDistance, animated: false)
+        }
+        Task { [weak self] in
+            let cities = await Task.detached(priority: .utility) { Cities.load() }.value
+            self?.globe.cities = cities
+        }
 
         await updateBase()
+        // The appearance may have started the drawing first; wait for it (but not forever).
+        for _ in 0..<80 where baseCache[dark] == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        holdFlight = false
+        if let place = selected {
+            try? await Task.sleep(for: .milliseconds(250))
+            globe.flyTo(latitude: place.latitude, longitude: place.longitude, distance: GlobeController.placeDistance, duration: 2.6)
+        }
         await updateNight()
         // Unstructured, so a view-lifecycle cancellation never cuts a download short.
         Task { await loadLayer() }
@@ -195,7 +231,13 @@ final class AppModel {
         guard !baseRendering else { return }
         baseRendering = true
         let palette: MapPalette = want ? .dark : .light
-        let result = await Task.detached(priority: .userInitiated) { BaseMap.render(palette: palette) }.value
+        // Drawing the world with its relief takes a moment; it is kept on disk for the next launch.
+        let result = await Task.detached(priority: .userInitiated) { () -> BaseMap.Result? in
+            if let kept = BaseMap.Result.load(dark: want) { return kept }
+            let drawn = BaseMap.render(palette: palette)
+            drawn?.save(dark: want)
+            return drawn
+        }.value
         baseRendering = false
         guard let result else { return }
         baseCache[want] = result.texture
@@ -207,7 +249,10 @@ final class AppModel {
 
     func select(_ place: Place) {
         selectedID = place.id
-        globe.flyTo(latitude: place.latitude, longitude: place.longitude)
+        // Up over the globe and down again on the new place, unless already on the way there.
+        if !holdFlight && !globe.isHeading(toLatitude: place.latitude, longitude: place.longitude) {
+            globe.flyTo(latitude: place.latitude, longitude: place.longitude, distance: GlobeController.placeDistance)
+        }
         if forecasts[place.id] == nil { Task { await refresh(place) } }
     }
 
@@ -241,6 +286,17 @@ final class AppModel {
             guard let found = await LocationService.describe(latitude: latitude, longitude: longitude),
                   pinned?.latitude == latitude, pinned?.longitude == longitude else { return }
             pinned?.name = found.name
+            pinned?.region = found.region
+        }
+    }
+
+    /// Show the weather for a town named on the globe.
+    func inspect(city: City) {
+        inspect(latitude: city.latitude, longitude: city.longitude, nameIt: false)
+        pinned?.name = city.name
+        Task {
+            guard let found = await LocationService.describe(latitude: city.latitude, longitude: city.longitude),
+                  pinned?.latitude == city.latitude, pinned?.longitude == city.longitude else { return }
             pinned?.region = found.region
         }
     }
@@ -301,6 +357,29 @@ final class AppModel {
             }
         } catch {
             failures[place.id] = (error as? LocalizedError)?.errorDescription ?? "The forecast couldn't be loaded. Try again in a moment."
+        }
+    }
+
+    // MARK: Weather in nearby towns
+
+    /// The towns now named on screen; once things settle, fetch the weather for those not known lately.
+    func wantNearby(_ indexes: [Int32]) {
+        nearbyTask?.cancel()
+        guard globe.viewKilometres <= Self.nearbyBelowKilometres, let cities = globe.cities else { return }
+        let now = Date()
+        let missing = indexes.filter { i in nearbyAt[i].map { now.timeIntervalSince($0) > 20 * 60 } ?? true }
+        guard !missing.isEmpty else { return }
+        nearbyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, let self else { return }
+            let batch = Array(missing.prefix(60))
+            let points = batch.map { (lat: cities.all[Int($0)].latitude, lon: cities.all[Int($0)].longitude) }
+            for i in batch { self.nearbyAt[i] = Date() }   // don't ask again while this is under way
+            guard let found = try? await OpenMeteo.now(at: points), found.count == batch.count else {
+                for i in batch { self.nearbyAt[i] = nil }
+                return
+            }
+            for (i, w) in zip(batch, found) where !w.temperature.isNaN { self.nearby[i] = w }
         }
     }
 
